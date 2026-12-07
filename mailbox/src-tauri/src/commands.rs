@@ -160,8 +160,17 @@ pub async fn ai_run(req_id: String, kind: String, account_id: i64, thread_id: St
         return Err("Thread not found".into());
     }
     let (acc, _) = accounts::get(account_id)?;
-    let model = db::get_settings()?.ollama_model;
-    ai::run(&req_id, &kind, &acc.email, ai::thread_to_prompt(&msgs, 10, 4000), &model).await
+    ai::run(&req_id, &kind, &acc.email, ai::thread_to_prompt(&msgs, 10, 4000), &db::get_settings()?).await
+}
+
+#[tauri::command]
+pub fn ai_key_set(provider: String, key: String) -> Result<(), String> {
+    ai::key_set(&provider, key.trim())
+}
+
+#[tauri::command]
+pub fn ai_key_status(provider: String) -> Result<bool, String> {
+    ai::key_status(&provider)
 }
 
 #[tauri::command]
@@ -256,6 +265,11 @@ pub fn rules_add(field: String, contains: String, action: String) -> Result<(), 
 #[tauri::command]
 pub fn rules_delete(id: i64) -> Result<(), String> {
     rules::delete(id)
+}
+
+#[tauri::command]
+pub async fn rules_run_all() -> Result<usize, String> {
+    rules::run_all().await
 }
 
 #[tauri::command]

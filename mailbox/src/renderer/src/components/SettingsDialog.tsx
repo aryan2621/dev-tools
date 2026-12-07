@@ -10,7 +10,7 @@ type Props = {
   onError: (msg: string) => void
 }
 
-const TABS = ['General', 'Sending', 'Rules', 'Integrations'] as const
+const TABS = ['General', 'Sending', 'Rules', 'AI', 'Integrations'] as const
 type Tab = (typeof TABS)[number]
 
 const UNDO_OPTIONS = [
@@ -21,18 +21,74 @@ const UNDO_OPTIONS = [
   ['30', '30 seconds']
 ]
 
+const RULE_FIELDS: [Rule['field'], string][] = [
+  ['from', 'From'],
+  ['subject', 'Subject'],
+  ['text', 'Body'],
+  ['has_attachment', 'Has attachment'],
+  ['list', 'Mailing list'],
+  ['label', 'Label']
+]
+
+const SIMPLE_ACTIONS = [
+  ['archive', 'Archive'],
+  ['read', 'Mark read'],
+  ['star', 'Star'],
+  ['trash', 'Trash'],
+  ['spam', 'Spam']
+]
+
+const AI_PROVIDERS = [
+  ['ollama', 'Ollama (local)'],
+  ['claude', 'Claude'],
+  ['openai', 'OpenAI']
+]
+
+const AI_MODEL_DEFAULTS: Record<string, string> = { claude: 'claude-opus-5-5', openai: 'gpt-4o-mini' }
+
 export default function SettingsDialog({ settings, onEdit, onSave, onError }: Props): React.JSX.Element {
   const ref = useRef<HTMLDialogElement>(null)
   const [rules, setRules] = useState<Rule[]>([])
   const [bgSender, setBgSender] = useState(false)
   const [mcp, setMcp] = useState<boolean | null>(null)
   const [exe, setExe] = useState('')
+  const [labels, setLabels] = useState<string[]>([])
+  const [ruleField, setRuleField] = useState<Rule['field']>('from')
+  const [ruleAction, setRuleAction] = useState('archive')
+  const [ranCount, setRanCount] = useState<number | null>(null)
+  const [keySaved, setKeySaved] = useState(false)
+  const [apiKey, setApiKey] = useState('')
 
   useEffect(() => {
     api.backgroundSender().then(setBgSender).catch((e) => onError(errorMessage(e)))
     api.appExePath().then(setExe).catch((e) => onError(errorMessage(e)))
     api.mcpRegistered().then(setMcp).catch((e) => onError(errorMessage(e)))
+    api.labels(null).then(setLabels).catch((e) => onError(errorMessage(e)))
   }, [onError])
+
+  const cloudProvider = settings.aiProvider !== 'ollama'
+
+  useEffect(() => {
+    setApiKey('')
+    setKeySaved(false)
+    if (cloudProvider) api.aiKeyStatus(settings.aiProvider).then(setKeySaved).catch((e) => onError(errorMessage(e)))
+  }, [settings.aiProvider, cloudProvider, onError])
+
+  const saveKey = (): void => {
+    api
+      .aiKeySet(settings.aiProvider, apiKey.trim())
+      .then(() => api.aiKeyStatus(settings.aiProvider))
+      .then((saved) => {
+        setKeySaved(saved)
+        setApiKey('')
+      })
+      .catch((e) => onError(errorMessage(e)))
+  }
+
+  const runRulesNow = (): void => {
+    setRanCount(null)
+    api.rulesRunAll().then(setRanCount).catch((e) => onError(errorMessage(e)))
+  }
 
   const toggleBgSender = (on: boolean): void => {
     api
@@ -76,9 +132,9 @@ export default function SettingsDialog({ settings, onEdit, onSave, onError }: Pr
     e.preventDefault()
     const form = e.currentTarget
     const f = new FormData(form)
-    saveRule(() => api.rulesAdd(f.get('field') as Rule['field'], String(f.get('contains')), f.get('action') as Rule['action'])).then(
-      () => form.reset()
-    )
+    const action = String(f.get('action'))
+    const detail = action === 'label' || action === 'snooze' ? `${action}:${String(f.get('detail'))}` : action
+    saveRule(() => api.rulesAdd(ruleField, String(f.get('contains') ?? ''), detail)).then(() => form.reset())
   }
 
   const [tab, setTab] = useState<Tab>('General')
@@ -114,14 +170,6 @@ export default function SettingsDialog({ settings, onEdit, onSave, onError }: Pr
                     onChange={(e) => onSave({ screener: e.target.checked ? '1' : '0' })}
                   />
                 </div>
-                <div className="set-row">
-                  <span>Ollama model</span>
-                  <input
-                    value={settings.ollamaModel}
-                    onChange={(e) => onEdit({ ...settings, ollamaModel: e.target.value })}
-                    onBlur={(e) => onSave({ ollamaModel: e.target.value.trim() })}
-                  />
-                </div>
               </>
             )}
             {tab === 'Sending' && (
@@ -153,7 +201,8 @@ export default function SettingsDialog({ settings, onEdit, onSave, onError }: Pr
                 {rules.map((r) => (
                   <div key={r.id} className="set-row">
                     <span>
-                      {r.field} contains "{r.contains}" → {r.action}
+                      {r.field}
+                      {r.contains && ` "${r.contains}"`} → {r.action}
                     </span>
                     <button className="icon" title="Delete rule" onClick={() => saveRule(() => api.rulesDelete(r.id))}>
                       ×
@@ -161,17 +210,94 @@ export default function SettingsDialog({ settings, onEdit, onSave, onError }: Pr
                   </div>
                 ))}
                 <form className="rule-form" onSubmit={addRule}>
-                  <select name="field">
-                    <option value="from">From</option>
-                    <option value="subject">Subject</option>
+                  <select value={ruleField} onChange={(e) => setRuleField(e.target.value as Rule['field'])}>
+                    {RULE_FIELDS.map(([v, l]) => (
+                      <option key={v} value={v}>
+                        {l}
+                      </option>
+                    ))}
                   </select>
-                  <input name="contains" placeholder="contains…" required />
-                  <select name="action">
-                    <option value="archive">Archive</option>
-                    <option value="read">Mark read</option>
+                  {ruleField !== 'has_attachment' && (
+                    <input name="contains" placeholder="contains…" required={ruleField !== 'list'} />
+                  )}
+                  <select name="action" value={ruleAction} onChange={(e) => setRuleAction(e.target.value)}>
+                    {SIMPLE_ACTIONS.map(([v, l]) => (
+                      <option key={v} value={v}>
+                        {l}
+                      </option>
+                    ))}
+                    <option value="label">Add label</option>
+                    <option value="snooze">Snooze</option>
                   </select>
+                  {ruleAction === 'label' && (
+                    <select name="detail" required>
+                      {labels.map((l) => (
+                        <option key={l} value={l}>
+                          {l}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {ruleAction === 'snooze' && (
+                    <input name="detail" type="number" min="1" defaultValue="4" title="Hours" required />
+                  )}
                   <button>Add</button>
                 </form>
+                <div className="set-row">
+                  <span>
+                    Run on existing mail
+                    {ranCount !== null && <small>{ranCount} action{ranCount === 1 ? '' : 's'} applied.</small>}
+                  </span>
+                  <button onClick={runRulesNow}>Run now</button>
+                </div>
+              </>
+            )}
+            {tab === 'AI' && (
+              <>
+                <div className="set-row">
+                  <span>Provider</span>
+                  <select value={settings.aiProvider} onChange={(e) => onSave({ aiProvider: e.target.value, aiModel: '' })}>
+                    {AI_PROVIDERS.map(([v, l]) => (
+                      <option key={v} value={v}>
+                        {l}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="set-row">
+                  <span>Model</span>
+                  {cloudProvider ? (
+                    <input
+                      value={settings.aiModel}
+                      placeholder={AI_MODEL_DEFAULTS[settings.aiProvider]}
+                      onChange={(e) => onEdit({ ...settings, aiModel: e.target.value })}
+                      onBlur={(e) => onSave({ aiModel: e.target.value.trim() })}
+                    />
+                  ) : (
+                    <input
+                      value={settings.ollamaModel}
+                      onChange={(e) => onEdit({ ...settings, ollamaModel: e.target.value })}
+                      onBlur={(e) => onSave({ ollamaModel: e.target.value.trim() })}
+                    />
+                  )}
+                </div>
+                {cloudProvider && (
+                  <div className="set-row">
+                    <span>
+                      API key
+                      <small>{keySaved ? 'Saved ✓' : 'Stored in the macOS Keychain.'}</small>
+                    </span>
+                    <input
+                      type="password"
+                      value={apiKey}
+                      placeholder={keySaved ? '••••••••' : 'Paste key'}
+                      onChange={(e) => setApiKey(e.target.value)}
+                    />
+                    <button disabled={!apiKey.trim()} onClick={saveKey}>
+                      Save
+                    </button>
+                  </div>
+                )}
               </>
             )}
             {tab === 'Integrations' && (

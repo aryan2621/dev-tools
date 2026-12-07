@@ -37,8 +37,7 @@ CREATE TABLE IF NOT EXISTS outbox (
   claimed INTEGER NOT NULL DEFAULT 0, error TEXT);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS rules (
-  id INTEGER PRIMARY KEY, field TEXT NOT NULL CHECK (field IN ('from', 'subject')), contains TEXT NOT NULL,
-  action TEXT NOT NULL CHECK (action IN ('archive', 'read')));
+  id INTEGER PRIMARY KEY, field TEXT NOT NULL, contains TEXT NOT NULL DEFAULT '', action TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS senders (
   email TEXT PRIMARY KEY, decision TEXT NOT NULL CHECK (decision IN ('allow', 'block')));
 CREATE TABLE IF NOT EXISTS templates (

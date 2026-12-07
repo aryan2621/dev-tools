@@ -51,7 +51,7 @@ export type Draft = {
 export type Attachment = { name: string; mime: string; dataB64: string }
 export type Template = { id: number; name: string; subject: string; text: string }
 
-export type Settings = { undoSeconds: string; ollamaModel: string; screener: string; downloadAll: string }
+export type Settings = { undoSeconds: string; ollamaModel: string; screener: string; downloadAll: string; aiProvider: string; aiModel: string }
 export type PendingSend = {
   id: number
   accountId: number
@@ -61,7 +61,7 @@ export type PendingSend = {
   error: string | null
 }
 
-export type Rule = { id: number; field: 'from' | 'subject'; contains: string; action: 'archive' | 'read' }
+export type Rule = { id: number; field: 'from' | 'subject' | 'text' | 'has_attachment' | 'list' | 'label'; contains: string; action: string }
 
 export type AiKind = 'summary' | 'reply'
 
