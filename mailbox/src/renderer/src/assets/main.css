@@ -500,3 +500,10 @@ button.link:hover:not(:disabled) {
     animation: none;
   }
 }
+
+.rule {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+}

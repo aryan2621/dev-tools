@@ -1,4 +1,4 @@
-use crate::{db, events};
+use crate::{db, events, rules};
 use async_imap::types::{Fetch, Flag, Name, NameAttribute};
 use async_imap::{Client, Session};
 use async_native_tls::TlsStream;
@@ -115,9 +115,9 @@ fn invite_ics(m: &Message) -> Option<String> {
         .map(str::to_string)
 }
 
-fn ingest(account_id: i64, folder: &str, f: &Fetch) -> R<bool> {
-    let (Some(uid), Some(raw)) = (f.uid, f.body()) else { return Ok(false) };
-    let Some(m) = MessageParser::default().parse(raw) else { return Ok(false) };
+fn ingest(account_id: i64, folder: &str, f: &Fetch) -> R<Option<i64>> {
+    let (Some(uid), Some(raw)) = (f.uid, f.body()) else { return Ok(None) };
+    let Some(m) = MessageParser::default().parse(raw) else { return Ok(None) };
     let text = m.body_text(0).map(|t| t.into_owned()).unwrap_or_default();
     let html = if m.html_body.is_empty() { None } else { m.body_html(0).map(|h| h.into_owned()) };
     let refs = ids(m.references());
@@ -128,7 +128,8 @@ fn ingest(account_id: i64, folder: &str, f: &Fetch) -> R<bool> {
     let from_email = m.from().and_then(|a| a.first()).and_then(|a| a.address()).map(str::to_lowercase);
     let unsub = m.header_raw("List-Unsubscribe").map(|v| v.split_whitespace().collect::<Vec<_>>().join(" "));
     let unsub_post = m.header_raw("List-Unsubscribe-Post").is_some_and(|v| v.contains("One-Click"));
-    let n = db::conn()
+    let c = db::conn();
+    let n = c
         .execute(
             "INSERT OR IGNORE INTO messages
              (account_id, folder, uid, thread_id, message_id, refs, subject, from_addr, to_addr, date, snippet, text, html, seen,
@@ -157,15 +158,15 @@ fn ingest(account_id: i64, folder: &str, f: &Fetch) -> R<bool> {
             ],
         )
         .map_err(err)?;
-    Ok(n > 0)
+    Ok((n > 0).then(|| c.last_insert_rowid()))
 }
 
-async fn fetch_into(s: &mut Sess, account_id: i64, folder: &str, set: &str, after: u32) -> R<(usize, u32)> {
+async fn fetch_into(s: &mut Sess, account_id: i64, folder: &str, set: &str, after: u32) -> R<(Vec<i64>, u32)> {
     let mut stream = s.uid_fetch(set, "(UID FLAGS BODY.PEEK[])").await.map_err(err)?;
-    let (mut added, mut max) = (0, after);
+    let (mut added, mut max) = (Vec::new(), after);
     while let Some(f) = stream.try_next().await.map_err(err)? {
         let Some(uid) = f.uid.filter(|u| *u > after) else { continue };
-        added += usize::from(ingest(account_id, folder, &f)?);
+        added.extend(ingest(account_id, folder, &f)?);
         max = max.max(uid);
     }
     Ok((added, max))
@@ -200,7 +201,7 @@ async fn find_paths(s: &mut Sess) -> R<Paths> {
     })
 }
 
-async fn sync_folder(s: &mut Sess, account_id: i64, path: &str) -> R<usize> {
+async fn sync_folder(s: &mut Sess, account_id: i64, path: &str) -> R<Vec<i64>> {
     let mbox = s.select(path).await.map_err(err)?;
     let validity = mbox.uid_validity.unwrap_or(0).to_string();
     let prev: Option<(String, u32)> = db::conn()
@@ -221,7 +222,7 @@ async fn sync_folder(s: &mut Sess, account_id: i64, path: &str) -> R<usize> {
         }
         None => 0,
     };
-    let (mut added, mut max) = (0, last);
+    let (mut added, mut max) = (Vec::new(), last);
     if mbox.exists > 0 {
         let sets = if last > 0 {
             vec![format!("{}:*", last + 1)]
@@ -235,7 +236,7 @@ async fn sync_folder(s: &mut Sess, account_id: i64, path: &str) -> R<usize> {
         };
         for set in sets {
             let (a, m) = fetch_into(s, account_id, path, &set, last).await?;
-            added += a;
+            added.extend(a);
             max = max.max(m);
         }
     }
@@ -249,13 +250,15 @@ async fn sync_folder(s: &mut Sess, account_id: i64, path: &str) -> R<usize> {
 }
 
 async fn sync_all(s: &mut Sess, account_id: i64, paths: &Paths) -> R<()> {
-    let mut added = sync_folder(s, account_id, "INBOX").await?;
+    let inbox = sync_folder(s, account_id, "INBOX").await?;
+    let mut added = inbox.len();
     if let Some(sent) = &paths.sent {
-        added += sync_folder(s, account_id, sent).await?;
+        added += sync_folder(s, account_id, sent).await?.len();
     }
     if added > 0 {
         events::mail_changed();
     }
+    rules::apply(&inbox).await;
     Ok(())
 }
 
