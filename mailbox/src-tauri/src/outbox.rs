@@ -66,9 +66,37 @@ pub fn queue_send(draft: &Draft, send_at: i64) -> Result<i64, String> {
 
 pub fn cancel_send(id: i64) -> Result<bool, String> {
     db::conn()
-        .execute("DELETE FROM outbox WHERE id = ? AND claimed = 0", [id])
+        .execute("DELETE FROM outbox WHERE id = ? AND (claimed = 0 OR error IS NOT NULL)", [id])
         .map(|n| n > 0)
         .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pending {
+    id: i64,
+    account_id: i64,
+    to: String,
+    subject: String,
+    send_at: i64,
+    error: Option<String>,
+}
+
+pub fn list_pending() -> Result<Vec<Pending>, String> {
+    let c = db::conn();
+    let mut stmt = c
+        .prepare("SELECT id, payload, send_at, error FROM outbox WHERE claimed = 0 OR error IS NOT NULL ORDER BY send_at")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get(2)?, r.get(3)?)))
+        .map_err(|e| e.to_string())?;
+    Ok(rows
+        .flatten()
+        .filter_map(|(id, payload, send_at, error)| {
+            let d: Draft = serde_json::from_str(&payload).ok()?;
+            Some(Pending { id, account_id: d.account_id, to: d.to, subject: d.subject, send_at, error })
+        })
+        .collect())
 }
 
 async fn send(draft: &Draft) -> Result<(), String> {

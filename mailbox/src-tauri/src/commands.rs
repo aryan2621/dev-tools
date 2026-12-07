@@ -2,7 +2,7 @@ use crate::accounts::{self, Account};
 use crate::db::{self, MessageRow, Settings};
 use crate::outbox::{self, Draft};
 use crate::templates::{self, Template};
-use crate::{ai, events, ics, sync};
+use crate::{ai, events, ics, launchd, sync};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -161,4 +161,28 @@ pub fn invite_respond(id: i64, accept: bool) -> Result<i64, String> {
         calendar: Some(ics::reply(&inv, &acc.email, accept, db::now_ms())),
     };
     outbox::queue_send(&draft, db::now_ms())
+}
+
+#[tauri::command]
+pub fn outbox_list() -> Result<Vec<outbox::Pending>, String> {
+    outbox::list_pending()
+}
+
+#[tauri::command]
+pub fn background_sender_get() -> bool {
+    launchd::status()
+}
+
+#[tauri::command]
+pub fn background_sender_set(on: bool) -> Result<(), String> {
+    if on {
+        launchd::enable()
+    } else {
+        launchd::disable()
+    }
+}
+
+#[tauri::command]
+pub fn app_exe_path() -> Result<String, String> {
+    launchd::exe_path()
 }

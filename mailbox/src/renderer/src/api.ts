@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import type { Account, AiKind, Draft, Invite, MessageRow, Settings, Template } from '../../shared/mail'
+import type { Account, AiKind, Draft, Invite, MessageRow, PendingSend, Settings, Template } from '../../shared/mail'
 
 function on<T>(event: string, fn: (payload: T) => void): () => void {
   const unlisten = listen<T>(event, (e) => fn(e.payload))
@@ -29,6 +29,10 @@ export const api = {
   send: (draft: Draft, sendAt: number | null) =>
     invoke<{ id: number; sendAt: number }>('mail_send', { draft, sendAt }),
   cancelSend: (id: number) => invoke<boolean>('mail_cancel_send', { id }),
+  outboxList: () => invoke<PendingSend[]>('outbox_list'),
+  backgroundSender: () => invoke<boolean>('background_sender_get'),
+  setBackgroundSender: (on: boolean) => invoke<void>('background_sender_set', { on }),
+  appExePath: () => invoke<string>('app_exe_path'),
   runAi: (reqId: string, kind: AiKind, accountId: number, threadId: string) =>
     invoke<void>('ai_run', { reqId, kind, accountId, threadId }),
   listTemplates: () => invoke<Template[]>('templates_list'),

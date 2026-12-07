@@ -4,6 +4,8 @@ mod commands;
 mod db;
 mod events;
 mod ics;
+mod launchd;
+mod mcp;
 mod outbox;
 mod sync;
 mod templates;
@@ -17,6 +19,16 @@ pub fn send_due() {
         return;
     }
     tauri::async_runtime::block_on(outbox::run_due());
+}
+
+pub fn mcp_main() {
+    if let Err(e) = db::init(&db::data_dir()) {
+        eprintln!("db: {e}");
+        return;
+    }
+    if let Err(e) = tauri::async_runtime::block_on(mcp::serve()) {
+        eprintln!("mcp: {e}");
+    }
 }
 
 pub fn run() {
@@ -56,7 +68,11 @@ pub fn run() {
             commands::templates_save,
             commands::templates_delete,
             commands::invite_parse,
-            commands::invite_respond
+            commands::invite_respond,
+            commands::outbox_list,
+            commands::background_sender_get,
+            commands::background_sender_set,
+            commands::app_exe_path
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
