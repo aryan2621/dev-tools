@@ -41,6 +41,15 @@ export type Draft = {
 export type Attachment = { name: string; mime: string; dataB64: string }
 
 export type Settings = { undoSeconds: string; ollamaModel: string }
+export type PendingSend = {
+  id: number
+  accountId: number
+  to: string
+  subject: string
+  sendAt: number
+  error: string | null
+}
+
 export type AiKind = 'summary' | 'reply'
 
 export function replySubject(subject: string): string {

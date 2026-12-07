@@ -500,3 +500,16 @@ button.link:hover:not(:disabled) {
     animation: none;
   }
 }
+
+.scheduled-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.settings label.checkbox {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}

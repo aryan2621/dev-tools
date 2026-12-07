@@ -3,6 +3,8 @@ mod ai;
 mod commands;
 mod db;
 mod events;
+mod launchd;
+mod mcp;
 mod outbox;
 mod sync;
 
@@ -15,6 +17,16 @@ pub fn send_due() {
         return;
     }
     tauri::async_runtime::block_on(outbox::run_due());
+}
+
+pub fn mcp_main() {
+    if let Err(e) = db::init(&db::data_dir()) {
+        eprintln!("db: {e}");
+        return;
+    }
+    if let Err(e) = tauri::async_runtime::block_on(mcp::serve()) {
+        eprintln!("mcp: {e}");
+    }
 }
 
 pub fn run() {
@@ -49,6 +61,10 @@ pub fn run() {
             commands::mail_search,
             commands::mail_send,
             commands::mail_cancel_send,
+            commands::outbox_list,
+            commands::background_sender_get,
+            commands::background_sender_set,
+            commands::app_exe_path,
             commands::ai_run
         ])
         .run(tauri::generate_context!())
