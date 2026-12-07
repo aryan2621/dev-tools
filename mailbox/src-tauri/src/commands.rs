@@ -4,7 +4,10 @@ use crate::outbox::{self, Draft};
 use crate::rules::{self, Rule};
 use crate::templates::{self, Template};
 use crate::{ai, events, ics, launchd, sync, unsub};
+use mail_parser::{MessageParser, MimeHeaders};
 use serde::Serialize;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -278,4 +281,61 @@ pub fn screener_list(account_id: Option<i64>) -> Result<Vec<MessageRow>, String>
 #[tauri::command]
 pub async fn mail_unsubscribe(id: i64) -> Result<serde_json::Value, String> {
     unsub::run(id).await
+}
+
+#[tauri::command]
+pub async fn mail_mark_all_read(account_id: Option<i64>, view: String) -> Result<(), String> {
+    let mut by_account: BTreeMap<i64, Vec<u32>> = BTreeMap::new();
+    for (acc, uid) in db::unread_in_view(account_id, &view)? {
+        by_account.entry(acc).or_default().push(uid);
+    }
+    for (acc, uids) in by_account {
+        sync::store(acc, &uids, "+FLAGS (\\Seen)").await?;
+        db::mark_seen_uids(acc, &uids)?;
+    }
+    events::mail_changed();
+    Ok(())
+}
+
+fn free_path(dir: &Path, name: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    let clean = Path::new(name).file_name().and_then(|n| n.to_str()).filter(|n| !n.is_empty()).unwrap_or("attachment");
+    let (stem, ext) = match clean.rfind('.') {
+        Some(i) if i > 0 => (&clean[..i], &clean[i..]),
+        _ => (clean, ""),
+    };
+    let first = dir.join(clean);
+    if !taken(&first) {
+        return first;
+    }
+    (1..).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !taken(p)).unwrap()
+}
+
+#[tauri::command]
+pub async fn mail_attachment_save(id: i64, index: usize) -> Result<String, String> {
+    let m = db::get_message(id)?.ok_or("Message not found")?;
+    let raw = sync::fetch_raw(m.account_id, m.uid as u32).await?;
+    let msg = MessageParser::default().parse(&raw).ok_or("Could not parse message")?;
+    let part = msg.attachments().nth(index).ok_or("Attachment not found")?;
+    let dir = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Downloads");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = free_path(&dir, part.attachment_name().unwrap_or("attachment"), |p| p.exists());
+    std::fs::write(&path, part.contents()).map_err(|e| e.to_string())?;
+    tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn free_path_avoids_clobbering() {
+        let dir = Path::new("/d");
+        let taken = |names: &'static [&'static str]| move |p: &Path| names.iter().any(|n| p == dir.join(n));
+        assert_eq!(free_path(dir, "a.pdf", taken(&[])), dir.join("a.pdf"));
+        assert_eq!(free_path(dir, "a.pdf", taken(&["a.pdf"])), dir.join("a (1).pdf"));
+        assert_eq!(free_path(dir, "a.pdf", taken(&["a.pdf", "a (1).pdf"])), dir.join("a (2).pdf"));
+        assert_eq!(free_path(dir, "noext", taken(&["noext"])), dir.join("noext (1)"));
+        assert_eq!(free_path(dir, "../x.txt", taken(&[])), dir.join("x.txt"));
+    }
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Account, Draft, MessageRow } from '../../shared/mail'
+import type { Account, Draft, MessageRow, View } from '../../shared/mail'
 import { api } from './api'
-import { errorMessage } from './lib'
+import { REPLY_EVENT, errorMessage } from './lib'
 import Sidebar from './components/Sidebar'
 import MessageList from './components/MessageList'
 import Skeleton from './components/Skeleton'
@@ -16,8 +16,9 @@ export default function App(): React.JSX.Element {
   const [accounts, setAccounts] = useState<Account[]>([])
   const [filter, setFilter] = useState<number | null>(null)
   const [threads, setThreads] = useState<MessageRow[]>([])
-  const [screened, setScreened] = useState<MessageRow[]>([])
-  const [screenerView, setScreenerView] = useState(false)
+  const [screenerCount, setScreenerCount] = useState(0)
+  const [view, setView] = useState<View>('inbox')
+  const [labels, setLabels] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<MessageRow[] | null>(null)
@@ -35,17 +36,18 @@ export default function App(): React.JSX.Element {
 
   const load = useCallback(() => {
     api.listAccounts().then(setAccounts).catch(fail)
-    Promise.all([api.listThreads(filter), api.syncingAccounts(), api.screenerList(filter)])
-      .then(([rows, syncing, unknown]) => {
+    Promise.all([api.listThreads(filter, view), api.syncingAccounts(), api.screenerList(filter), api.labels(filter)])
+      .then(([rows, syncing, unknown, names]) => {
         setThreads(rows)
-        setScreened(unknown)
+        setScreenerCount(unknown.length)
+        setLabels(names)
         setLoading(!rows.length && syncing.some((id) => filter === null || id === filter))
       })
       .catch((e) => {
         setLoading(false)
         fail(e)
       })
-  }, [filter, fail])
+  }, [filter, view, fail])
 
   useEffect(() => {
     load()
@@ -80,11 +82,41 @@ export default function App(): React.JSX.Element {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         searchRef.current?.focus()
+        return
       }
+      const t = e.target as HTMLElement
+      if (e.metaKey || e.ctrlKey || e.altKey || t.closest('input, textarea, select, [contenteditable]')) return
+      if (composer || document.querySelector('dialog[open]')) return
+      const list = results ?? threads
+      const i = list.findIndex((r) => r.thread_id === selected?.threadId && r.account_id === selected.accountId)
+      const row = list[i]
+      const pick = (r: MessageRow | undefined): void => r && setSelected({ accountId: r.account_id, threadId: r.thread_id })
+      const act = (fn: (r: MessageRow) => Promise<void>, close = false): void => {
+        if (!row) return
+        fn(row).then(() => close && setSelected(null)).catch(fail)
+      }
+      const keys: Record<string, () => void> = {
+        j: () => pick(list[Math.min(i + 1, list.length - 1)]),
+        ArrowDown: () => pick(list[Math.min(i + 1, list.length - 1)]),
+        k: () => pick(list[Math.max(i - 1, 0)]),
+        ArrowUp: () => pick(list[Math.max(i - 1, 0)]),
+        Enter: () => pick(row ?? list[0]),
+        e: () => act((r) => api.archive(r.account_id, r.thread_id), true),
+        s: () => act((r) => api.star(r.account_id, r.thread_id, r.flagged !== 1)),
+        '#': () => act((r) => api.move(r.account_id, r.thread_id, 'trash'), true),
+        u: () => act((r) => api.setSeen(r.id, false)),
+        r: () => window.dispatchEvent(new Event(REPLY_EVENT)),
+        c: () => accounts.length && compose(),
+        '/': () => searchRef.current?.focus(),
+        Escape: () => setSelected(null)
+      }
+      if (!keys[e.key]) return
+      e.preventDefault()
+      keys[e.key]()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  })
 
   useEffect(() => {
     if (!pending) return
@@ -131,6 +163,7 @@ export default function App(): React.JSX.Element {
     setPending(null)
   }
 
+  const canLoadOlder = view === 'inbox' || view === 'all' || view.startsWith('label:')
   const secs = pending ? Math.max(0, Math.ceil((pending.sendAt - now) / 1000)) : 0
   const scheduled = pending && pending.sendAt - now > 60000
 
@@ -139,16 +172,17 @@ export default function App(): React.JSX.Element {
       <Sidebar
         accounts={accounts}
         filter={filter}
-        screenerCount={screened.length}
-        screenerActive={screenerView}
-        onScreener={() => {
-          setScreenerView(true)
+        view={view}
+        onView={(v) => {
+          setView(v)
           setSelected(null)
           clearSearch()
         }}
+        labels={labels}
+        screenerCount={screenerCount}
         onFilter={(id) => {
           setFilter(id)
-          setScreenerView(false)
+          setView((v) => (v === 'screener' ? 'inbox' : v))
           setSelected(null)
           clearSearch()
         }}
@@ -172,15 +206,20 @@ export default function App(): React.JSX.Element {
             }}
           />
         </div>
+        <div className="list-tools">
+          <button onClick={() => api.markAllRead(filter, view).catch(fail)}>Mark all read</button>
+        </div>
         {searching || loading ? (
           <Skeleton count={8} className="message-list" />
         ) : (
           <MessageList
-            rows={results ?? (screenerView ? screened : threads)}
+            rows={results ?? threads}
+            labels={labels}
+            onError={setToast}
             selectedThreadId={selected?.threadId ?? null}
             showAccount={filter === null && accounts.length > 1}
             onSelect={(r) => setSelected({ accountId: r.account_id, threadId: r.thread_id })}
-            onLoadMore={results || screenerView ? undefined : loadOlder}
+            onLoadMore={results || !canLoadOlder ? undefined : loadOlder}
           />
         )}
       </section>
@@ -190,7 +229,8 @@ export default function App(): React.JSX.Element {
             key={`${selected.accountId}:${selected.threadId}`}
             accountId={selected.accountId}
             threadId={selected.threadId}
-            screener={screenerView && !results}
+            screener={view === 'screener' && !results}
+            labels={labels}
             onReply={(draft, withAi) => openComposer(draft, withAi ? selected : undefined)}
             onClosed={() => setSelected(null)}
             onError={setToast}

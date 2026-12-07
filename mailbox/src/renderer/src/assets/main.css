@@ -783,3 +783,63 @@ button.link:hover:not(:disabled) {
   cursor: pointer;
   z-index: 30;
 }
+
+.label-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  margin-right: 4px;
+  border-radius: 8px;
+  font-size: 11px;
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.label-chip button {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  color: inherit;
+}
+
+.row.checked {
+  background: var(--bg-hover);
+}
+
+.bulk-bar,
+.list-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  align-items: center;
+}
+
+.list-tools {
+  justify-content: flex-end;
+}
+
+.msg-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+kbd {
+  font-family: inherit;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-side);
+}
+
+.nav-heading {
+  margin: 10px 0 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Account, PendingSend, Settings } from '../../../shared/mail'
+import type { Account, PendingSend, Settings, View } from '../../../shared/mail'
 import { api } from '../api'
 import { errorMessage } from '../lib'
 import AppPasswordHelp from './AppPasswordHelp'
@@ -9,21 +9,33 @@ type Props = {
   accounts: Account[]
   filter: number | null
   onFilter: (id: number | null) => void
+  view: View
+  onView: (view: View) => void
+  labels: string[]
   screenerCount: number
-  screenerActive: boolean
-  onScreener: () => void
   onCompose: () => void
   onAccountsChanged: () => void
   onError: (msg: string) => void
 }
 
+const VIEWS: [View, string][] = [
+  ['inbox', 'Inbox'],
+  ['starred', 'Starred'],
+  ['pinned', 'Pinned'],
+  ['snoozed', 'Snoozed'],
+  ['sent', 'Sent'],
+  ['drafts', 'Drafts'],
+  ['all', 'All Mail']
+]
+
 export default function Sidebar({
   accounts,
   filter,
   onFilter,
+  view,
+  onView,
+  labels,
   screenerCount,
-  screenerActive,
-  onScreener,
   onCompose,
   onAccountsChanged,
   onError
@@ -100,11 +112,25 @@ export default function Sidebar({
         <div className={`nav-item${filter === null ? ' active' : ''}`} onClick={() => onFilter(null)}>
           All inboxes
         </div>
+        {VIEWS.map(([v, name]) => (
+          <div key={v} className={`nav-item${view === v ? ' active' : ''}`} onClick={() => onView(v)}>
+            {name}
+          </div>
+        ))}
         {settings?.screener === '1' && (
-          <div className={`nav-item${screenerActive ? ' active' : ''}`} onClick={onScreener}>
+          <div className={`nav-item${view === 'screener' ? ' active' : ''}`} onClick={() => onView('screener')}>
             Screener ({screenerCount})
           </div>
         )}
+        {labels.length > 0 && <div className="nav-heading">Labels</div>}
+        {labels.map((l) => (
+          <div key={l} className={`nav-item${view === `label:${l}` ? ' active' : ''}`} onClick={() => onView(`label:${l}`)}>
+            <span className="nav-label" title={l}>
+              {l}
+            </span>
+          </div>
+        ))}
+        <div className="nav-heading">Accounts</div>
         {accounts.map((a) => (
           <div key={a.id} className={`nav-item${filter === a.id ? ' active' : ''}`} onClick={() => onFilter(a.id)}>
             <span className="nav-label" title={a.email}>

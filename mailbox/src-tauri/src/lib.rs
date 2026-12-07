@@ -88,7 +88,9 @@ pub fn run() {
             commands::rules_delete,
             commands::sender_decide,
             commands::screener_list,
-            commands::mail_unsubscribe
+            commands::mail_unsubscribe,
+            commands::mail_mark_all_read,
+            commands::mail_attachment_save
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

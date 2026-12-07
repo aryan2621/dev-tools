@@ -10,8 +10,21 @@ type Props = {
   onError: (msg: string) => void
 }
 
-const TABS = ['General', 'Sending', 'Rules', 'Integrations'] as const
+const TABS = ['General', 'Sending', 'Rules', 'Integrations', 'Shortcuts'] as const
 type Tab = (typeof TABS)[number]
+
+const SHORTCUTS = [
+  ['j / k, ↓ / ↑', 'Next / previous conversation'],
+  ['Enter', 'Open conversation'],
+  ['e', 'Archive'],
+  ['s', 'Star / unstar'],
+  ['#', 'Move to Trash'],
+  ['r', 'Reply'],
+  ['u', 'Mark unread'],
+  ['c', 'Compose'],
+  ['/ or ⌘K', 'Search'],
+  ['Esc', 'Close reader / clear selection']
+]
 
 const UNDO_OPTIONS = [
   ['0', 'Off'],
@@ -115,6 +128,14 @@ export default function SettingsDialog({ settings, onEdit, onSave, onError }: Pr
                   />
                 </div>
                 <div className="set-row">
+                  <span>Download all mail</span>
+                  <input
+                    type="checkbox"
+                    checked={settings.downloadAll === '1'}
+                    onChange={(e) => onSave({ downloadAll: e.target.checked ? '1' : '0' })}
+                  />
+                </div>
+                <div className="set-row">
                   <span>Ollama model</span>
                   <input
                     value={settings.ollamaModel}
@@ -174,6 +195,13 @@ export default function SettingsDialog({ settings, onEdit, onSave, onError }: Pr
                 </form>
               </>
             )}
+            {tab === 'Shortcuts' &&
+              SHORTCUTS.map(([keys, what]) => (
+                <div key={keys} className="set-row">
+                  <span>{what}</span>
+                  <kbd>{keys}</kbd>
+                </div>
+              ))}
             {tab === 'Integrations' && (
               <>
                 <div className="set-row">

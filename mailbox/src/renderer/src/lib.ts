@@ -8,6 +8,10 @@ export function errorMessage(e: unknown): string {
   return String(e)
 }
 
+export const userLabels = (labels: string[]): string[] => labels.filter((l) => !l.startsWith('\\'))
+
+export const REPLY_EVENT = 'mailbox:reply'
+
 export function useAiStream(): {
   text: string
   running: boolean

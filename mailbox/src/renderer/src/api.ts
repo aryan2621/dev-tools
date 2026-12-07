@@ -59,6 +59,8 @@ export const api = {
     invoke<void>('sender_decide', { email, decision }),
   screenerList: (accountId: number | null) => invoke<MessageRow[]>('screener_list', { accountId }),
   unsubscribe: (id: number) => invoke<'done' | { open: string }>('mail_unsubscribe', { id }),
+  markAllRead: (accountId: number | null, view: View) => invoke<void>('mail_mark_all_read', { accountId, view }),
+  saveAttachment: (id: number, index: number) => invoke<string>('mail_attachment_save', { id, index }),
   onMailChanged: (fn: () => void) => on<null>('mail:changed', () => fn()),
   onAiChunk: (fn: (reqId: string, text: string) => void) =>
     on<{ reqId: string; text: string }>('ai:chunk', (p) => fn(p.reqId, p.text)),

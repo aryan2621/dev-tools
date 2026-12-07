@@ -232,6 +232,28 @@ pub fn list_view(account_id: Option<i64>, view: &str) -> Result<Vec<MessageRow>,
     )
 }
 
+pub fn unread_in_view(account_id: Option<i64>, view: &str) -> Result<Vec<(i64, u32)>, String> {
+    let c = conn();
+    let mut stmt = c
+        .prepare(&format!(
+            "SELECT m.account_id, m.uid FROM messages m WHERE m.seen = 0 AND {} AND (:acc IS NULL OR m.account_id = :acc)",
+            view_filter(view)
+        ))
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(named_params! { ":now": now_ms(), ":acc": account_id }, |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+}
+
+pub fn mark_seen_uids(account_id: i64, uids: &[u32]) -> Result<(), String> {
+    let c = conn();
+    for uid in uids {
+        c.execute("UPDATE messages SET seen = 1 WHERE account_id = ? AND uid = ?", (account_id, uid)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 pub fn list_threads(account_id: Option<i64>) -> Result<Vec<MessageRow>, String> {
     list_view(account_id, "inbox")
 }
