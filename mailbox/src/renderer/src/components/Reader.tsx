@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { replyHeaders, replySubject, type Draft, type MessageRow } from '../../../shared/mail'
+import { replyHeaders, replySubject, type Draft, type Invite, type MessageRow } from '../../../shared/mail'
 import { api } from '../api'
 import { errorMessage, useAiStream } from '../lib'
 import Skeleton from './Skeleton'
@@ -12,6 +12,44 @@ function snoozeTime(kind: string): number {
   if (kind === 'monday') d.setDate(d.getDate() + (((8 - d.getDay()) % 7) || 7))
   else d.setDate(d.getDate() + 1)
   return d.getTime()
+}
+
+function InviteCard({ id, onError }: { id: number; onError: (msg: string) => void }) {
+  const [invite, setInvite] = useState<Invite | null>(null)
+  const [answer, setAnswer] = useState<boolean | null>(null)
+
+  useEffect(() => {
+    api.inviteParse(id).then(setInvite, (e) => onError(errorMessage(e)))
+  }, [id, onError])
+
+  const respond = async (accept: boolean): Promise<void> => {
+    try {
+      await api.inviteRespond(id, accept)
+      setAnswer(accept)
+    } catch (e) {
+      onError(errorMessage(e))
+    }
+  }
+
+  if (!invite) return null
+  return (
+    <div className="invite-card">
+      <div className="invite-info">
+        <b>{invite.summary}</b>
+        <div className="invite-meta">
+          {invite.startMs === null ? invite.start : new Date(invite.startMs).toLocaleString()} · {invite.organizer}
+        </div>
+      </div>
+      {answer === null ? (
+        <>
+          <button onClick={() => respond(true)}>Accept</button>
+          <button onClick={() => respond(false)}>Decline</button>
+        </>
+      ) : (
+        <span>{answer ? 'Accepted' : 'Declined'}</span>
+      )}
+    </div>
+  )
 }
 
 export default function Reader({
@@ -106,6 +144,9 @@ export default function Reader({
           {ai.error && <div className="error">{ai.error}</div>}
         </div>
       )}
+      {msgs.filter((m) => m.ics).map((m) => (
+        <InviteCard key={m.id} id={m.id} onError={onError} />
+      ))}
       {msgs.map((m) => (
         <div className="msg" key={m.id}>
           <div className="msg-head">

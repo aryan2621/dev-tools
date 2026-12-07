@@ -1,7 +1,7 @@
 use crate::accounts::{self, Account};
 use crate::db::{self, MessageRow, Settings};
 use crate::outbox::{self, Draft};
-use crate::{ai, events, sync};
+use crate::{ai, events, ics, sync};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -115,4 +115,34 @@ pub async fn ai_run(req_id: String, kind: String, account_id: i64, thread_id: St
     let (acc, _) = accounts::get(account_id)?;
     let model = db::get_settings()?.ollama_model;
     ai::run(&req_id, &kind, &acc.email, ai::thread_to_prompt(&msgs, 10, 4000), &model).await
+}
+
+fn invite_of(id: i64) -> Result<(MessageRow, ics::Invite), String> {
+    let m = db::get_message(id)?.ok_or("Message not found")?;
+    let inv = m.ics.as_deref().and_then(ics::parse).ok_or("No invitation in this message")?;
+    Ok((m, inv))
+}
+
+#[tauri::command]
+pub fn invite_parse(id: i64) -> Result<ics::Invite, String> {
+    invite_of(id).map(|(_, inv)| inv)
+}
+
+#[tauri::command]
+pub fn invite_respond(id: i64, accept: bool) -> Result<i64, String> {
+    let (m, inv) = invite_of(id)?;
+    let acc = accounts::list()?.into_iter().find(|a| a.id == m.account_id).ok_or("Unknown account")?;
+    let (verb, word) = if accept { ("Accepted", "accepted") } else { ("Declined", "declined") };
+    let draft = Draft {
+        account_id: m.account_id,
+        to: inv.organizer.clone(),
+        cc: None,
+        subject: format!("{verb}: {}", inv.summary),
+        text: format!("{} has {word} this invitation.", acc.name.as_deref().unwrap_or(&acc.email)),
+        in_reply_to: m.message_id.clone(),
+        references: None,
+        attachments: vec![],
+        calendar: Some(ics::reply(&inv, &acc.email, accept, db::now_ms())),
+    };
+    outbox::queue_send(&draft, db::now_ms())
 }
