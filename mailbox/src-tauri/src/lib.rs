@@ -5,6 +5,7 @@ mod db;
 mod events;
 mod outbox;
 mod sync;
+mod templates;
 
 use std::time::Duration;
 use tauri::Manager;
@@ -49,7 +50,10 @@ pub fn run() {
             commands::mail_search,
             commands::mail_send,
             commands::mail_cancel_send,
-            commands::ai_run
+            commands::ai_run,
+            commands::templates_list,
+            commands::templates_save,
+            commands::templates_delete
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -34,7 +34,14 @@ export default function MessageList({ rows, selectedThreadId, showAccount, onSel
             <span className="row-date">{formatDate(r.date)}</span>
           </div>
           <div className="row-subject">{r.subject}</div>
-          <div className="row-snippet">{r.snippet}</div>
+          <div className="row-snippet">
+            {r.has_attach === 1 && (
+              <span className="row-attach" aria-label="has attachment">
+                📎
+              </span>
+            )}
+            {r.snippet}
+          </div>
           {showAccount && <div className="row-account">{r.account_email}</div>}
         </li>
       ))}

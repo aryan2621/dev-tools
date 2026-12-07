@@ -39,6 +39,7 @@ export type Draft = {
 }
 
 export type Attachment = { name: string; mime: string; dataB64: string }
+export type Template = { id: number; name: string; subject: string; text: string }
 
 export type Settings = { undoSeconds: string; ollamaModel: string }
 export type AiKind = 'summary' | 'reply'
