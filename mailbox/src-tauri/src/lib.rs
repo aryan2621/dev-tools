@@ -3,6 +3,7 @@ mod ai;
 mod commands;
 mod db;
 mod events;
+mod ics;
 mod outbox;
 mod sync;
 mod templates;
@@ -53,7 +54,9 @@ pub fn run() {
             commands::ai_run,
             commands::templates_list,
             commands::templates_save,
-            commands::templates_delete
+            commands::templates_delete,
+            commands::invite_parse,
+            commands::invite_respond
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

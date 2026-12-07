@@ -44,6 +44,16 @@ export type Template = { id: number; name: string; subject: string; text: string
 export type Settings = { undoSeconds: string; ollamaModel: string }
 export type AiKind = 'summary' | 'reply'
 
+export type Invite = {
+  uid: string
+  summary: string
+  start: string
+  startMs: number | null
+  end: string
+  organizer: string
+  sequence: number
+}
+
 export function replySubject(subject: string): string {
   return /^re:/i.test(subject.trim()) ? subject : `Re: ${subject}`
 }

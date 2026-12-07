@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import type { Account, AiKind, Draft, MessageRow, Settings, Template } from '../../shared/mail'
+import type { Account, AiKind, Draft, Invite, MessageRow, Settings, Template } from '../../shared/mail'
 
 function on<T>(event: string, fn: (payload: T) => void): () => void {
   const unlisten = listen<T>(event, (e) => fn(e.payload))
@@ -35,6 +35,8 @@ export const api = {
   saveTemplate: (name: string, subject: string, text: string) =>
     invoke<Template>('templates_save', { name, subject, text }),
   deleteTemplate: (id: number) => invoke<void>('templates_delete', { id }),
+  inviteParse: (id: number) => invoke<Invite>('invite_parse', { id }),
+  inviteRespond: (id: number, accept: boolean) => invoke<number>('invite_respond', { id, accept }),
   onMailChanged: (fn: () => void) => on<null>('mail:changed', () => fn()),
   onAiChunk: (fn: (reqId: string, text: string) => void) =>
     on<{ reqId: string; text: string }>('ai:chunk', (p) => fn(p.reqId, p.text)),

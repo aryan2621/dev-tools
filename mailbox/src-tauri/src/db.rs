@@ -203,7 +203,7 @@ pub fn messages_by_uid(account_id: i64, folder: &str, uids: &[u32]) -> Result<Ve
 
 pub fn get_message(id: i64) -> Result<Option<MessageRow>, String> {
     Ok(query(
-        &format!("SELECT {LIST_COLS} FROM messages m JOIN accounts a ON a.id = m.account_id WHERE m.id = ?"),
+        &format!("SELECT {LIST_COLS}, m.ics FROM messages m JOIN accounts a ON a.id = m.account_id WHERE m.id = ?"),
         [id],
     )?
     .into_iter()
