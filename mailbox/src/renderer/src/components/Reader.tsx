@@ -1,0 +1,119 @@
+import { useCallback, useEffect, useState } from 'react'
+import { replyHeaders, replySubject, type Draft, type MessageRow } from '../../../shared/mail'
+import { api } from '../api'
+import { errorMessage, useAiStream } from '../lib'
+import Skeleton from './Skeleton'
+import MailFrame from './MailFrame'
+
+function snoozeTime(kind: string): number {
+  const d = new Date()
+  if (kind === 'hour') return d.getTime() + 3600_000
+  d.setHours(8, 0, 0, 0)
+  if (kind === 'monday') d.setDate(d.getDate() + (((8 - d.getDay()) % 7) || 7))
+  else d.setDate(d.getDate() + 1)
+  return d.getTime()
+}
+
+export default function Reader({
+  accountId,
+  threadId,
+  onReply,
+  onClosed,
+  onError
+}: {
+  accountId: number
+  threadId: string
+  onReply: (draft: Draft, withAi: boolean) => void
+  onClosed: () => void
+  onError: (msg: string) => void
+}) {
+  const [msgs, setMsgs] = useState<MessageRow[]>([])
+  const [loadImages, setLoadImages] = useState(true)
+  const [loaded, setLoaded] = useState(false)
+  const ai = useAiStream()
+
+  const load = useCallback(async () => {
+    try {
+      const rows = await api.thread(accountId, threadId)
+      setMsgs(rows)
+      for (const m of rows) if (m.seen === 0) await api.setSeen(m.id, true)
+    } catch (e) {
+      onError(errorMessage(e))
+    } finally {
+      setLoaded(true)
+    }
+  }, [accountId, threadId, onError])
+
+  useEffect(() => {
+    load()
+    return api.onMailChanged(load)
+  }, [load])
+
+  const run = async (fn: () => Promise<void>): Promise<void> => {
+    try {
+      await fn()
+      onClosed()
+    } catch (e) {
+      onError(errorMessage(e))
+    }
+  }
+
+  const reply = (withAi: boolean): void => {
+    const m = msgs[msgs.length - 1]
+    if (!m) return
+    const mine = m.from_addr.toLowerCase().includes(m.account_email.toLowerCase())
+    onReply(
+      {
+        accountId,
+        to: mine ? m.to_addr : m.from_addr,
+        subject: replySubject(m.subject),
+        text: '',
+        ...replyHeaders(m)
+      },
+      withAi
+    )
+  }
+
+  if (!loaded) return <Skeleton count={3} className="reader" />
+
+  return (
+    <div className="reader">
+      <div className="reader-head">
+        <h2>{msgs[0]?.subject}</h2>
+        <button onClick={() => reply(false)}>Reply</button>
+        <button onClick={() => reply(true)}>Draft reply with AI</button>
+        <button onClick={() => ai.start('summary', accountId, threadId)}>Summarize</button>
+        <button onClick={() => run(() => api.archive(accountId, threadId))}>Archive</button>
+        <button onClick={() => run(() => api.setSeen(msgs[msgs.length - 1].id, false))}>Mark unread</button>
+        <select
+          value=""
+          onChange={(e) => run(() => api.snooze(accountId, threadId, snoozeTime(e.target.value)))}
+        >
+          <option value="" disabled>
+            Snooze
+          </option>
+          <option value="hour">1 hour</option>
+          <option value="tomorrow">Tomorrow 8am</option>
+          <option value="monday">Monday 8am</option>
+        </select>
+        <label>
+          <input type="checkbox" checked={loadImages} onChange={(e) => setLoadImages(e.target.checked)} /> Load images
+        </label>
+      </div>
+      {(ai.running || ai.text || ai.error) && (
+        <div className="ai-box" style={{ whiteSpace: 'pre-wrap' }}>
+          {ai.text || (ai.running && 'Thinking…')}
+          {ai.error && <div className="error">{ai.error}</div>}
+        </div>
+      )}
+      {msgs.map((m) => (
+        <div className="msg" key={m.id}>
+          <div className="msg-head">
+            <b>{m.from_addr}</b> <span>{m.to_addr}</span> <span>{new Date(m.date).toLocaleString()}</span>
+          </div>
+          {m.html ? <MailFrame html={m.html} loadImages={loadImages} /> : <pre className="mail-text">{m.text}</pre>}
+        </div>
+      ))}
+    </div>
+  )
+}

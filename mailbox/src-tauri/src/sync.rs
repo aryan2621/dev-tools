@@ -1,0 +1,396 @@
+use crate::{db, events};
+use async_imap::types::{Fetch, Flag, Name, NameAttribute};
+use async_imap::{Client, Session};
+use async_native_tls::TlsStream;
+use futures::TryStreamExt;
+use mail_parser::{Address, HeaderValue, MessageParser};
+use rusqlite::{params, OptionalExtension};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::async_runtime::{spawn, JoinHandle};
+use tokio::net::TcpStream;
+
+const HOST: &str = "imap.gmail.com";
+const SYNC_DAYS: u64 = 90;
+const RESYNC: Duration = Duration::from_secs(300);
+const BATCH: usize = 500;
+const DEFAULT_ALL: &str = "[Gmail]/All Mail";
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+type Sess = Session<TlsStream<TcpStream>>;
+type R<T> = Result<T, String>;
+
+struct Account {
+    email: String,
+    pass: String,
+    task: JoinHandle<()>,
+    synced: bool,
+}
+
+struct Paths {
+    sent: Option<String>,
+    all: String,
+}
+
+static ACCOUNTS: OnceLock<Mutex<HashMap<i64, Account>>> = OnceLock::new();
+
+fn accounts() -> std::sync::MutexGuard<'static, HashMap<i64, Account>> {
+    ACCOUNTS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+fn err(e: impl ToString) -> String {
+    e.to_string()
+}
+
+fn creds(account_id: i64) -> R<(String, String)> {
+    accounts()
+        .get(&account_id)
+        .map(|a| (a.email.clone(), a.pass.clone()))
+        .ok_or_else(|| "Account is offline, try again in a moment".to_string())
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+fn imap_date(ms: u64) -> String {
+    let z = (ms / 86_400_000) as i64 + 719_468;
+    let era = z / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{day:02}-{}-{year}", MONTHS[month as usize - 1])
+}
+
+fn gmraw_query(q: &str) -> String {
+    let clean = q.replace(['\r', '\n'], " ").replace('\\', "\\\\").replace('"', "\\\"");
+    format!("X-GM-RAW \"{clean}\"")
+}
+
+fn thread_id(refs: &[String], reply_to: &[String], message_id: Option<&str>, folder: &str, uid: u32) -> String {
+    refs.first()
+        .or(reply_to.first())
+        .map(String::as_str)
+        .or(message_id)
+        .map_or_else(|| format!("uid:{folder}:{uid}"), String::from)
+}
+
+fn ids(v: &HeaderValue) -> Vec<String> {
+    match v {
+        HeaderValue::TextList(l) => l.iter().map(|s| s.to_string()).collect(),
+        HeaderValue::Text(s) => vec![s.to_string()],
+        _ => vec![],
+    }
+}
+
+fn addr_text(a: Option<&Address>) -> String {
+    a.map(|a| {
+        a.iter()
+            .filter_map(|x| match (x.name(), x.address()) {
+                (Some(n), Some(e)) => Some(format!("{n} <{e}>")),
+                (None, Some(e)) => Some(e.to_string()),
+                (Some(n), None) => Some(n.to_string()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    })
+    .unwrap_or_default()
+}
+
+fn ingest(account_id: i64, folder: &str, f: &Fetch) -> R<bool> {
+    let (Some(uid), Some(raw)) = (f.uid, f.body()) else { return Ok(false) };
+    let Some(m) = MessageParser::default().parse(raw) else { return Ok(false) };
+    let text = m.body_text(0).map(|t| t.into_owned()).unwrap_or_default();
+    let html = if m.html_body.is_empty() { None } else { m.body_html(0).map(|h| h.into_owned()) };
+    let refs = ids(m.references());
+    let thread = thread_id(&refs, &ids(m.in_reply_to()), m.message_id(), folder, uid);
+    let date = m.date().map_or(now_ms() as i64, |d| d.to_timestamp() * 1000);
+    let snippet: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
+    let seen = f.flags().any(|x| matches!(x, Flag::Seen));
+    let n = db::conn()
+        .execute(
+            "INSERT OR IGNORE INTO messages
+             (account_id, folder, uid, thread_id, message_id, refs, subject, from_addr, to_addr, date, snippet, text, html, seen)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                account_id,
+                folder,
+                uid,
+                thread,
+                m.message_id(),
+                (!refs.is_empty()).then(|| refs.join(" ")),
+                m.subject().unwrap_or("(no subject)"),
+                addr_text(m.from()),
+                addr_text(m.to()),
+                date,
+                snippet,
+                text,
+                html,
+                seen
+            ],
+        )
+        .map_err(err)?;
+    Ok(n > 0)
+}
+
+async fn fetch_into(s: &mut Sess, account_id: i64, folder: &str, set: &str, after: u32) -> R<(usize, u32)> {
+    let mut stream = s.uid_fetch(set, "(UID FLAGS BODY.PEEK[])").await.map_err(err)?;
+    let (mut added, mut max) = (0, after);
+    while let Some(f) = stream.try_next().await.map_err(err)? {
+        let Some(uid) = f.uid.filter(|u| *u > after) else { continue };
+        added += usize::from(ingest(account_id, folder, &f)?);
+        max = max.max(uid);
+    }
+    Ok((added, max))
+}
+
+async fn connect(email: &str, pass: &str) -> R<Sess> {
+    let tcp = TcpStream::connect((HOST, 993)).await.map_err(err)?;
+    let tls = async_native_tls::connect(HOST, tcp).await.map_err(err)?;
+    Client::new(tls).login(email, pass).await.map_err(|(e, _)| {
+        format!("Gmail rejected the login ({e}). Use a Gmail app password and make sure IMAP is enabled in Gmail settings.")
+    })
+}
+
+fn special(names: &[Name], wanted: fn(&NameAttribute) -> bool) -> Option<String> {
+    names
+        .iter()
+        .find(|n| n.attributes().iter().any(wanted))
+        .map(|n| n.name().to_string())
+}
+
+async fn find_paths(s: &mut Sess) -> R<Paths> {
+    let names: Vec<Name> = s
+        .list(Some(""), Some("*"))
+        .await
+        .map_err(err)?
+        .try_collect()
+        .await
+        .map_err(err)?;
+    Ok(Paths {
+        sent: special(&names, |a| matches!(a, NameAttribute::Sent)),
+        all: special(&names, |a| matches!(a, NameAttribute::All)).unwrap_or_else(|| DEFAULT_ALL.to_string()),
+    })
+}
+
+async fn sync_folder(s: &mut Sess, account_id: i64, path: &str) -> R<usize> {
+    let mbox = s.select(path).await.map_err(err)?;
+    let validity = mbox.uid_validity.unwrap_or(0).to_string();
+    let prev: Option<(String, u32)> = db::conn()
+        .query_row(
+            "SELECT uid_validity, last_uid FROM folders WHERE account_id = ? AND path = ?",
+            params![account_id, path],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    let last = match prev {
+        Some((v, last)) if v == validity => last,
+        Some(_) => {
+            db::conn()
+                .execute("DELETE FROM messages WHERE account_id = ? AND folder = ?", params![account_id, path])
+                .map_err(err)?;
+            0
+        }
+        None => 0,
+    };
+    let (mut added, mut max) = (0, last);
+    if mbox.exists > 0 {
+        let sets = if last > 0 {
+            vec![format!("{}:*", last + 1)]
+        } else {
+            let since = imap_date(now_ms() - SYNC_DAYS * 86_400_000);
+            let mut uids: Vec<u32> = s.uid_search(format!("SINCE {since}")).await.map_err(err)?.into_iter().collect();
+            uids.sort_unstable();
+            uids.chunks(BATCH)
+                .map(|c| c.iter().map(u32::to_string).collect::<Vec<_>>().join(","))
+                .collect()
+        };
+        for set in sets {
+            let (a, m) = fetch_into(s, account_id, path, &set, last).await?;
+            added += a;
+            max = max.max(m);
+        }
+    }
+    db::conn()
+        .execute(
+            "INSERT OR REPLACE INTO folders (account_id, path, uid_validity, last_uid) VALUES (?, ?, ?, ?)",
+            params![account_id, path, validity, max],
+        )
+        .map_err(err)?;
+    Ok(added)
+}
+
+async fn sync_all(s: &mut Sess, account_id: i64, paths: &Paths) -> R<()> {
+    let mut added = sync_folder(s, account_id, "INBOX").await?;
+    if let Some(sent) = &paths.sent {
+        added += sync_folder(s, account_id, sent).await?;
+    }
+    if added > 0 {
+        events::mail_changed();
+    }
+    Ok(())
+}
+
+fn mark_synced(account_id: i64) {
+    if let Some(a) = accounts().get_mut(&account_id) {
+        if !a.synced {
+            a.synced = true;
+            events::mail_changed();
+        }
+    }
+}
+
+async fn session(account_id: i64, email: &str, pass: &str, attempt: &mut u32) -> R<()> {
+    let mut s = connect(email, pass).await?;
+    let paths = find_paths(&mut s).await?;
+    sync_all(&mut s, account_id, &paths).await?;
+    *attempt = 0;
+    mark_synced(account_id);
+    loop {
+        s.select("INBOX").await.map_err(err)?;
+        let mut idle = s.idle();
+        idle.init().await.map_err(err)?;
+        {
+            let (wait, _stop) = idle.wait_with_timeout(RESYNC);
+            wait.await.map_err(err)?;
+        }
+        s = idle.done().await.map_err(err)?;
+        sync_all(&mut s, account_id, &paths).await?;
+    }
+}
+
+async fn run(account_id: i64, email: String, pass: String) {
+    let mut attempt = 0u32;
+    loop {
+        if let Err(e) = session(account_id, &email, &pass, &mut attempt).await {
+            eprintln!("sync {email}: {e}");
+            mark_synced(account_id);
+        }
+        let delay = (2u64 << attempt.min(5)).min(60);
+        attempt += 1;
+        tokio::time::sleep(Duration::from_secs(delay)).await;
+    }
+}
+
+pub async fn probe(email: &str, pass: &str) -> Result<(), String> {
+    connect(email, pass).await?.logout().await.map_err(err)
+}
+
+pub fn start(account_id: i64, email: String, pass: String) {
+    stop(account_id);
+    let task = spawn(run(account_id, email.clone(), pass.clone()));
+    accounts().insert(account_id, Account { email, pass, task, synced: false });
+}
+
+pub fn syncing() -> Vec<i64> {
+    accounts().iter().filter(|(_, a)| !a.synced).map(|(id, _)| *id).collect()
+}
+
+pub fn stop(account_id: i64) {
+    if let Some(a) = accounts().remove(&account_id) {
+        a.task.abort();
+    }
+}
+
+pub async fn set_seen(account_id: i64, folder: &str, uid: u32, seen: bool) -> Result<(), String> {
+    let (email, pass) = creds(account_id)?;
+    let mut s = connect(&email, &pass).await?;
+    s.select(folder).await.map_err(err)?;
+    let op = if seen { "+FLAGS (\\Seen)" } else { "-FLAGS (\\Seen)" };
+    s.uid_store(uid.to_string(), op).await.map_err(err)?.try_collect::<Vec<_>>().await.map_err(err)?;
+    s.logout().await.ok();
+    Ok(())
+}
+
+pub async fn archive(account_id: i64, uids: Vec<u32>) -> Result<(), String> {
+    if uids.is_empty() {
+        return Ok(());
+    }
+    let (email, pass) = creds(account_id)?;
+    let mut s = connect(&email, &pass).await?;
+    let all = find_paths(&mut s).await?.all;
+    s.select("INBOX").await.map_err(err)?;
+    let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    if s.capabilities().await.map_err(err)?.has_str("MOVE") {
+        s.uid_mv(&set, &all).await.map_err(err)?;
+    } else {
+        s.uid_copy(&set, &all).await.map_err(err)?;
+        s.uid_store(&set, "+FLAGS (\\Deleted)").await.map_err(err)?.try_collect::<Vec<_>>().await.map_err(err)?;
+        s.uid_expunge(&set).await.map_err(err)?.try_collect::<Vec<_>>().await.map_err(err)?;
+    }
+    s.logout().await.ok();
+    Ok(())
+}
+
+pub struct Found {
+    pub account_id: i64,
+    pub folder: String,
+    pub uids: Vec<u32>,
+}
+
+async fn search_account(account_id: i64, q: &str, limit: usize) -> R<Found> {
+    let (email, pass) = creds(account_id)?;
+    let mut s = connect(&email, &pass).await?;
+    let folder = find_paths(&mut s).await?.all;
+    s.select(&folder).await.map_err(err)?;
+    let mut uids: Vec<u32> = s.uid_search(gmraw_query(q)).await.map_err(err)?.into_iter().collect();
+    uids.sort_unstable();
+    uids.drain(..uids.len().saturating_sub(limit));
+    if !uids.is_empty() {
+        let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        fetch_into(&mut s, account_id, &folder, &set, 0).await?;
+    }
+    s.logout().await.ok();
+    Ok(Found { account_id, folder, uids })
+}
+
+pub async fn server_search(q: &str, limit: usize) -> Result<Vec<Found>, String> {
+    let ids: Vec<i64> = accounts().keys().copied().collect();
+    let mut out = Vec::new();
+    for id in ids {
+        match search_account(id, q, limit).await {
+            Ok(f) if !f.uids.is_empty() => out.push(f),
+            Ok(_) => {}
+            Err(e) => eprintln!("server search: {e}"),
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(s: &[&str]) -> Vec<String> {
+        s.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn threading_fallback_order() {
+        assert_eq!(thread_id(&v(&["a", "b"]), &v(&["c"]), Some("d"), "INBOX", 1), "a");
+        assert_eq!(thread_id(&[], &v(&["c"]), Some("d"), "INBOX", 1), "c");
+        assert_eq!(thread_id(&[], &[], Some("d"), "INBOX", 1), "d");
+        assert_eq!(thread_id(&[], &[], None, "INBOX", 7), "uid:INBOX:7");
+    }
+
+    #[test]
+    fn imap_date_formats() {
+        assert_eq!(imap_date(0), "01-Jan-1970");
+        assert_eq!(imap_date(1_709_164_800_000), "29-Feb-2024");
+    }
+
+    #[test]
+    fn gmraw_escapes() {
+        assert_eq!(gmraw_query("a\"b\\c\nd"), "X-GM-RAW \"a\\\"b\\\\c d\"");
+    }
+}

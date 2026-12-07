@@ -1,0 +1,40 @@
+import { useCallback, useState } from 'react'
+import type { AiKind } from '../../shared/mail'
+import { api } from './api'
+
+export function errorMessage(e: unknown): string {
+  if (typeof e === 'string') return e
+  if (e instanceof Error) return e.message
+  return String(e)
+}
+
+export function useAiStream(): {
+  text: string
+  running: boolean
+  error: string
+  start: (kind: AiKind, accountId: number, threadId: string) => Promise<void>
+} {
+  const [text, setText] = useState('')
+  const [running, setRunning] = useState(false)
+  const [error, setError] = useState('')
+
+  const start = useCallback(async (kind: AiKind, accountId: number, threadId: string) => {
+    const reqId = crypto.randomUUID()
+    setText('')
+    setError('')
+    setRunning(true)
+    const off = api.onAiChunk((id, chunk) => {
+      if (id === reqId) setText((t) => t + chunk)
+    })
+    try {
+      await api.runAi(reqId, kind, accountId, threadId)
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      off()
+      setRunning(false)
+    }
+  }, [])
+
+  return { text, running, error, start }
+}
