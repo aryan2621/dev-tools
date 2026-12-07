@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::async_runtime::{spawn, JoinHandle};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
 const HOST: &str = "imap.gmail.com";
@@ -115,13 +116,13 @@ fn invite_ics(m: &Message) -> Option<String> {
         .map(str::to_string)
 }
 
-fn ingest(account_id: i64, folder: &str, f: &Fetch) -> R<bool> {
+fn ingest(account_id: i64, folder: &str, f: &Fetch, gm_thrid: Option<&str>) -> R<bool> {
     let (Some(uid), Some(raw)) = (f.uid, f.body()) else { return Ok(false) };
     let Some(m) = MessageParser::default().parse(raw) else { return Ok(false) };
     let text = m.body_text(0).map(|t| t.into_owned()).unwrap_or_default();
     let html = if m.html_body.is_empty() { None } else { m.body_html(0).map(|h| h.into_owned()) };
     let refs = ids(m.references());
-    let thread = thread_id(&refs, &ids(m.in_reply_to()), m.message_id(), folder, uid);
+    let thread = gm_thrid.map_or_else(|| thread_id(&refs, &ids(m.in_reply_to()), m.message_id(), folder, uid), |t| format!("gm:{t}"));
     let date = m.date().map_or(now_ms() as i64, |d| d.to_timestamp() * 1000);
     let snippet: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
     let seen = f.flags().any(|x| matches!(x, Flag::Seen));
@@ -132,8 +133,8 @@ fn ingest(account_id: i64, folder: &str, f: &Fetch) -> R<bool> {
         .execute(
             "INSERT OR IGNORE INTO messages
              (account_id, folder, uid, thread_id, message_id, refs, subject, from_addr, to_addr, date, snippet, text, html, seen,
-              from_email, unsub, unsub_post, ics, has_attach)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              from_email, unsub, unsub_post, ics, has_attach, gm_thrid)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 account_id,
                 folder,
@@ -153,7 +154,8 @@ fn ingest(account_id: i64, folder: &str, f: &Fetch) -> R<bool> {
                 unsub,
                 unsub_post,
                 invite_ics(&m),
-                m.attachment_count() > 0
+                m.attachment_count() > 0,
+                gm_thrid
             ],
         )
         .map_err(err)?;
@@ -161,20 +163,84 @@ fn ingest(account_id: i64, folder: &str, f: &Fetch) -> R<bool> {
 }
 
 async fn fetch_into(s: &mut Sess, account_id: i64, folder: &str, set: &str, after: u32) -> R<(usize, u32)> {
+    let (email, pass) = creds(account_id)?;
+    let thrids = thrid_map(&email, &pass, folder, set).await.unwrap_or_else(|e| {
+        eprintln!("thrid_map failed: {e}");
+        HashMap::new()
+    });
     let mut stream = s.uid_fetch(set, "(UID FLAGS BODY.PEEK[])").await.map_err(err)?;
     let (mut added, mut max) = (0, after);
     while let Some(f) = stream.try_next().await.map_err(err)? {
         let Some(uid) = f.uid.filter(|u| *u > after) else { continue };
-        added += usize::from(ingest(account_id, folder, &f)?);
+        added += usize::from(ingest(account_id, folder, &f, thrids.get(&uid).map(String::as_str))?);
         max = max.max(uid);
     }
     Ok((added, max))
 }
 
-async fn connect(email: &str, pass: &str) -> R<Sess> {
+async fn tls_stream() -> R<TlsStream<TcpStream>> {
     let tcp = TcpStream::connect((HOST, 993)).await.map_err(err)?;
-    let tls = async_native_tls::connect(HOST, tcp).await.map_err(err)?;
-    Client::new(tls).login(email, pass).await.map_err(|(e, _)| {
+    async_native_tls::connect(HOST, tcp).await.map_err(err)
+}
+
+fn imap_quote(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn parse_thrids(raw: &str) -> HashMap<u32, String> {
+    let mut out = HashMap::new();
+    for line in raw.lines().filter(|l| l.starts_with("* ") && l.contains("FETCH")) {
+        let mut uid = None;
+        let mut thrid = None;
+        let mut w = line.split(|c: char| c.is_whitespace() || c == '(' || c == ')');
+        while let Some(k) = w.next() {
+            match k {
+                "UID" => uid = w.next().and_then(|v| v.parse::<u32>().ok()),
+                "X-GM-THRID" => thrid = w.next().filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())),
+                _ => {}
+            }
+        }
+        if let (Some(u), Some(t)) = (uid, thrid) {
+            out.insert(u, t.to_string());
+        }
+    }
+    out
+}
+
+async fn thrid_map(email: &str, pass: &str, folder: &str, uid_set: &str) -> R<HashMap<u32, String>> {
+    let (rd, mut wr) = tokio::io::split(tls_stream().await?);
+    let mut rd = BufReader::new(rd);
+    let mut greeting = String::new();
+    rd.read_line(&mut greeting).await.map_err(err)?;
+    let cmds = [
+        format!("LOGIN {} {}", imap_quote(email), imap_quote(pass)),
+        format!("SELECT {}", imap_quote(folder)),
+        format!("UID FETCH {uid_set} (UID X-GM-THRID)"),
+        "LOGOUT".to_string(),
+    ];
+    let mut text = String::new();
+    for (i, cmd) in cmds.iter().enumerate() {
+        let tag = format!("t{i}");
+        wr.write_all(format!("{tag} {cmd}\r\n").as_bytes()).await.map_err(err)?;
+        loop {
+            let mut line = String::new();
+            if rd.read_line(&mut line).await.map_err(err)? == 0 {
+                return Err("connection closed".into());
+            }
+            if let Some(status) = line.strip_prefix(&format!("{tag} ")) {
+                if !status.starts_with("OK") && i < 3 {
+                    return Err(format!("{cmd}: {}", status.trim()).replace(pass, "***"));
+                }
+                break;
+            }
+            text.push_str(&line);
+        }
+    }
+    Ok(parse_thrids(&text))
+}
+
+async fn connect(email: &str, pass: &str) -> R<Sess> {
+    Client::new(tls_stream().await?).login(email, pass).await.map_err(|(e, _)| {
         format!("Gmail rejected the login ({e}). Use a Gmail app password and make sure IMAP is enabled in Gmail settings.")
     })
 }
@@ -399,6 +465,16 @@ mod tests {
         assert_eq!(thread_id(&[], &v(&["c"]), Some("d"), "INBOX", 1), "c");
         assert_eq!(thread_id(&[], &[], Some("d"), "INBOX", 1), "d");
         assert_eq!(thread_id(&[], &[], None, "INBOX", 7), "uid:INBOX:7");
+    }
+
+    #[test]
+    fn parses_thrids() {
+        let raw = "* OK hi\r\n* 12 FETCH (X-GM-THRID 1803921334456445623 UID 4521)\r\n* 13 FETCH (UID 4522 X-GM-THRID 99)\r\n* 14 FETCH (UID 5)\r\njunk\r\n";
+        let m = parse_thrids(raw);
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[&4521], "1803921334456445623");
+        assert_eq!(m[&4522], "99");
+        assert_eq!(imap_quote("a\"b\\c"), "\"a\\\"b\\\\c\"");
     }
 
     #[test]
