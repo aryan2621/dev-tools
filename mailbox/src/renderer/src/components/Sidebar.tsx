@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { Account, PendingSend, Rule, Settings } from '../../../shared/mail'
+import { useEffect, useState } from 'react'
+import type { Account, PendingSend, Settings } from '../../../shared/mail'
 import { api } from '../api'
 import { errorMessage } from '../lib'
 import AppPasswordHelp from './AppPasswordHelp'
+import SettingsDialog from './SettingsDialog'
 
 type Props = {
   accounts: Account[]
@@ -15,14 +16,6 @@ type Props = {
   onAccountsChanged: () => void
   onError: (msg: string) => void
 }
-
-const UNDO_OPTIONS = [
-  ['0', 'Off'],
-  ['5', '5 seconds'],
-  ['10', '10 seconds'],
-  ['20', '20 seconds'],
-  ['30', '30 seconds']
-]
 
 export default function Sidebar({
   accounts,
@@ -39,11 +32,7 @@ export default function Sidebar({
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState('')
   const [settings, setSettings] = useState<Settings | null>(null)
-  const [rules, setRules] = useState<Rule[]>([])
-
   const [pending, setPending] = useState<PendingSend[]>([])
-  const [bgSender, setBgSender] = useState(false)
-  const [exe, setExe] = useState('')
 
   useEffect(() => {
     const load = (): void => {
@@ -53,18 +42,6 @@ export default function Sidebar({
     return api.onMailChanged(load)
   }, [onError])
 
-  useEffect(() => {
-    api.backgroundSender().then(setBgSender).catch((e) => onError(errorMessage(e)))
-    api.appExePath().then(setExe).catch((e) => onError(errorMessage(e)))
-  }, [onError])
-
-  const toggleBgSender = (on: boolean): void => {
-    api
-      .setBackgroundSender(on)
-      .then(() => setBgSender(on))
-      .catch((e) => onError(errorMessage(e)))
-  }
-
   const cancelPending = (id: number): void => {
     api
       .cancelSend(id)
@@ -72,38 +49,9 @@ export default function Sidebar({
       .catch((e) => onError(errorMessage(e)))
   }
 
-  const mcpCommand = `claude mcp add mailbox -- "${exe}" --mcp`
-
   useEffect(() => {
     api.getSettings().then(setSettings).catch((e) => onError(errorMessage(e)))
   }, [onError])
-
-  const loadRules = useCallback(
-    () => api.rulesList().then(setRules).catch((e) => onError(errorMessage(e))),
-    [onError]
-  )
-
-  useEffect(() => {
-    loadRules()
-  }, [loadRules])
-
-  const saveRule = async (fn: () => Promise<void>): Promise<void> => {
-    try {
-      await fn()
-      loadRules()
-    } catch (e) {
-      onError(errorMessage(e))
-    }
-  }
-
-  const addRule = (e: React.FormEvent<HTMLFormElement>): void => {
-    e.preventDefault()
-    const form = e.currentTarget
-    const f = new FormData(form)
-    saveRule(() => api.rulesAdd(f.get('field') as Rule['field'], String(f.get('contains')), f.get('action') as Rule['action'])).then(
-      () => form.reset()
-    )
-  }
 
   const saveSettings = (patch: Partial<Settings>): void => {
     setSettings((s) => (s ? { ...s, ...patch } : s))
@@ -203,69 +151,7 @@ export default function Sidebar({
           ))}
         </section>
       )}
-      {settings && (
-        <section className="settings">
-          <h4>Settings</h4>
-          <label>
-            Undo send
-            <select value={settings.undoSeconds} onChange={(e) => saveSettings({ undoSeconds: e.target.value })}>
-              {UNDO_OPTIONS.map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={settings.screener === '1'}
-              onChange={(e) => saveSettings({ screener: e.target.checked ? '1' : '0' })}
-            />{' '}
-            Screener for unknown senders
-          </label>
-          <label>
-            Ollama model
-            <input
-              value={settings.ollamaModel}
-              onChange={(e) => setSettings({ ...settings, ollamaModel: e.target.value })}
-              onBlur={(e) => saveSettings({ ollamaModel: e.target.value.trim() })}
-            />
-          </label>
-          <label className="checkbox">
-            <input type="checkbox" checked={bgSender} onChange={(e) => toggleBgSender(e.target.checked)} />
-            Send scheduled mail when the app is closed
-          </label>
-          <label>
-            MCP server for Claude Code
-            <input readOnly value={mcpCommand} onFocus={(e) => e.currentTarget.select()} />
-          </label>
-          <button onClick={() => navigator.clipboard.writeText(mcpCommand).catch((e) => onError(errorMessage(e)))}>
-            Copy
-          </button>
-          <h4>Rules</h4>
-          {rules.map((r) => (
-            <div key={r.id} className="rule">
-              {r.field} contains "{r.contains}" → {r.action}
-              <button className="icon" title="Delete rule" onClick={() => saveRule(() => api.rulesDelete(r.id))}>
-                ×
-              </button>
-            </div>
-          ))}
-          <form className="side-form" onSubmit={addRule}>
-            <select name="field">
-              <option value="from">From</option>
-              <option value="subject">Subject</option>
-            </select>
-            <input name="contains" placeholder="contains…" required />
-            <select name="action">
-              <option value="archive">Archive</option>
-              <option value="read">Mark read</option>
-            </select>
-            <button>Add</button>
-          </form>
-        </section>
-      )}
+      {settings && <SettingsDialog settings={settings} onEdit={setSettings} onSave={saveSettings} onError={onError} />}
     </aside>
   )
 }

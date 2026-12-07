@@ -574,3 +574,31 @@ button.link:hover:not(:disabled) {
   align-items: center;
   font-size: 12px;
 }
+
+.settings-open {
+  margin-top: auto;
+}
+
+.scheduled + .settings-open {
+  margin-top: 8px;
+}
+
+.settings-dialog {
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
+}
+
+.settings-dialog .settings {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
+  gap: 10px;
+}
+
+.settings-dialog h3 {
+  margin: 0;
+}
+
+.settings-dialog h4 {
+  margin-top: 6px;
+}
