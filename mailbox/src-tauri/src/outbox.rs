@@ -1,6 +1,7 @@
 use crate::{accounts, db, events};
 use lettre::message::header::{self, ContentType};
-use lettre::message::{Mailbox, Mailboxes};
+use base64::Engine;
+use lettre::message::{Attachment as Part, Mailbox, Mailboxes, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,40 @@ pub struct Draft {
     pub text: String,
     pub in_reply_to: Option<String>,
     pub references: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub calendar: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    pub name: String,
+    pub mime: String,
+    pub data_b64: String,
+}
+
+fn content_type(v: &str) -> Result<ContentType, String> {
+    ContentType::parse(v).map_err(|e| e.to_string())
+}
+
+fn body(draft: &Draft) -> Result<MultiPart, String> {
+    let text = SinglePart::plain(draft.text.clone());
+    let main = match &draft.calendar {
+        Some(ics) => MultiPart::alternative().singlepart(text).singlepart(
+            SinglePart::builder()
+                .header(content_type("text/calendar; method=REPLY; charset=UTF-8")?)
+                .body(ics.clone()),
+        ),
+        None => MultiPart::mixed().singlepart(text),
+    };
+    let mut out = if draft.calendar.is_some() { MultiPart::mixed().multipart(main) } else { main };
+    for a in &draft.attachments {
+        let bytes = base64::engine::general_purpose::STANDARD.decode(&a.data_b64).map_err(|e| format!("{}: {e}", a.name))?;
+        out = out.singlepart(Part::new(a.name.clone()).body(bytes, content_type(&a.mime).or_else(|_| content_type("application/octet-stream"))?));
+    }
+    Ok(out)
 }
 
 pub fn queue_send(draft: &Draft, send_at: i64) -> Result<i64, String> {
@@ -42,8 +77,7 @@ async fn send(draft: &Draft) -> Result<(), String> {
     let mut msg = Message::builder()
         .from(from)
         .mailbox(header::To::from(draft.to.parse::<Mailboxes>().map_err(|e| e.to_string())?))
-        .subject(draft.subject.clone())
-        .header(ContentType::TEXT_PLAIN);
+        .subject(draft.subject.clone());
     if let Some(cc) = draft.cc.as_deref().filter(|c| !c.trim().is_empty()) {
         msg = msg.mailbox(header::Cc::from(cc.parse::<Mailboxes>().map_err(|e| e.to_string())?));
     }
@@ -53,7 +87,12 @@ async fn send(draft: &Draft) -> Result<(), String> {
     if let Some(r) = &draft.references {
         msg = msg.references(r.clone());
     }
-    let msg = msg.body(draft.text.clone()).map_err(|e| e.to_string())?;
+    let msg = if draft.attachments.is_empty() && draft.calendar.is_none() {
+        msg.header(ContentType::TEXT_PLAIN).body(draft.text.clone())
+    } else {
+        msg.multipart(body(draft)?)
+    }
+    .map_err(|e| e.to_string())?;
     AsyncSmtpTransport::<Tokio1Executor>::relay("smtp.gmail.com")
         .map_err(|e| e.to_string())?
         .credentials(Credentials::new(acc.email, pass))
@@ -84,26 +123,55 @@ async fn deliver(payload: &str) -> Result<Draft, (String, String)> {
     Ok(draft)
 }
 
+pub async fn run_due() {
+    for (id, payload) in due() {
+        if !claim(id) {
+            continue;
+        }
+        match deliver(&payload).await {
+            Ok(_) => {
+                db::conn().execute("DELETE FROM outbox WHERE id = ?", [id]).ok();
+                events::mail_changed();
+            }
+            Err((subject, msg)) => {
+                db::conn().execute("UPDATE outbox SET error = ? WHERE id = ?", (&msg, id)).ok();
+                eprintln!("send {id}: {msg}");
+                events::toast(format!("Sending \"{subject}\" failed: {msg}"));
+            }
+        }
+    }
+}
+
 pub fn start() {
     tauri::async_runtime::spawn(async {
         let mut tick = tokio::time::interval(Duration::from_secs(2));
         loop {
             tick.tick().await;
-            for (id, payload) in due() {
-                if !claim(id) {
-                    continue;
-                }
-                match deliver(&payload).await {
-                    Ok(_) => {
-                        db::conn().execute("DELETE FROM outbox WHERE id = ?", [id]).ok();
-                        events::mail_changed();
-                    }
-                    Err((subject, msg)) => {
-                        db::conn().execute("UPDATE outbox SET error = ? WHERE id = ?", (&msg, id)).ok();
-                        events::toast(format!("Sending \"{subject}\" failed: {msg}"));
-                    }
-                }
-            }
+            run_due().await;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn body_includes_calendar_reply_and_attachment() {
+        let draft = Draft {
+            account_id: 1,
+            to: "a@b.c".into(),
+            cc: None,
+            subject: "s".into(),
+            text: "hi".into(),
+            in_reply_to: None,
+            references: None,
+            attachments: vec![Attachment { name: "x.txt".into(), mime: "text/plain".into(), data_b64: "aGVsbG8=".into() }],
+            calendar: Some("BEGIN:VCALENDAR".into()),
+        };
+        let raw = String::from_utf8(body(&draft).unwrap().formatted()).unwrap();
+        assert!(raw.contains("text/calendar; method=REPLY"));
+        assert!(raw.contains("filename=\"x.txt\""));
+        assert!(raw.contains("hello"));
+    }
 }

@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    mailbox_lib::run()
+    match std::env::args().nth(1).as_deref() {
+        Some("--send-due") => mailbox_lib::send_due(),
+        _ => mailbox_lib::run(),
+    }
 }

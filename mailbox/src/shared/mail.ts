@@ -16,6 +16,11 @@ export type MessageRow = {
   snippet: string
   seen: number
   snoozed_until: number | null
+  from_email: string | null
+  has_attach: number
+  unsub: string | null
+  unsub_post: number
+  ics?: string | null
   text?: string
   html?: string | null
   cnt?: number
@@ -29,7 +34,11 @@ export type Draft = {
   text: string
   inReplyTo?: string
   references?: string
+  attachments?: Attachment[]
+  calendar?: string
 }
+
+export type Attachment = { name: string; mime: string; dataB64: string }
 
 export type Settings = { undoSeconds: string; ollamaModel: string }
 export type AiKind = 'summary' | 'reply'

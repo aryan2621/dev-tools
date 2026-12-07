@@ -9,6 +9,14 @@ mod sync;
 use std::time::Duration;
 use tauri::Manager;
 
+pub fn send_due() {
+    if let Err(e) = db::init(&db::data_dir()) {
+        eprintln!("db: {e}");
+        return;
+    }
+    tauri::async_runtime::block_on(outbox::run_due());
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())

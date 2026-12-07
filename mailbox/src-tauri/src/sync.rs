@@ -3,7 +3,7 @@ use async_imap::types::{Fetch, Flag, Name, NameAttribute};
 use async_imap::{Client, Session};
 use async_native_tls::TlsStream;
 use futures::TryStreamExt;
-use mail_parser::{Address, HeaderValue, MessageParser};
+use mail_parser::{Address, HeaderValue, Message, MessageParser, MimeHeaders};
 use rusqlite::{params, OptionalExtension};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -106,6 +106,15 @@ fn addr_text(a: Option<&Address>) -> String {
     .unwrap_or_default()
 }
 
+fn invite_ics(m: &Message) -> Option<String> {
+    m.parts
+        .iter()
+        .filter(|p| p.content_type().is_some_and(|c| c.ctype().eq_ignore_ascii_case("text") && c.subtype().is_some_and(|s| s.eq_ignore_ascii_case("calendar"))))
+        .filter_map(|p| p.text_contents())
+        .find(|t| t.contains("METHOD:REQUEST"))
+        .map(str::to_string)
+}
+
 fn ingest(account_id: i64, folder: &str, f: &Fetch) -> R<bool> {
     let (Some(uid), Some(raw)) = (f.uid, f.body()) else { return Ok(false) };
     let Some(m) = MessageParser::default().parse(raw) else { return Ok(false) };
@@ -116,11 +125,15 @@ fn ingest(account_id: i64, folder: &str, f: &Fetch) -> R<bool> {
     let date = m.date().map_or(now_ms() as i64, |d| d.to_timestamp() * 1000);
     let snippet: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
     let seen = f.flags().any(|x| matches!(x, Flag::Seen));
+    let from_email = m.from().and_then(|a| a.first()).and_then(|a| a.address()).map(str::to_lowercase);
+    let unsub = m.header_raw("List-Unsubscribe").map(|v| v.split_whitespace().collect::<Vec<_>>().join(" "));
+    let unsub_post = m.header_raw("List-Unsubscribe-Post").is_some_and(|v| v.contains("One-Click"));
     let n = db::conn()
         .execute(
             "INSERT OR IGNORE INTO messages
-             (account_id, folder, uid, thread_id, message_id, refs, subject, from_addr, to_addr, date, snippet, text, html, seen)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (account_id, folder, uid, thread_id, message_id, refs, subject, from_addr, to_addr, date, snippet, text, html, seen,
+              from_email, unsub, unsub_post, ics, has_attach)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 account_id,
                 folder,
@@ -135,7 +148,12 @@ fn ingest(account_id: i64, folder: &str, f: &Fetch) -> R<bool> {
                 snippet,
                 text,
                 html,
-                seen
+                seen,
+                from_email,
+                unsub,
+                unsub_post,
+                invite_ics(&m),
+                m.attachment_count() > 0
             ],
         )
         .map_err(err)?;

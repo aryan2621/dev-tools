@@ -9,8 +9,34 @@ pub fn init(dir: &Path) -> rusqlite::Result<()> {
     std::fs::create_dir_all(dir).ok();
     let conn = Connection::open(dir.join("mail.db"))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
-    conn.execute_batch(include_str!("schema.sql"))?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    migrate(&conn)?;
     DB.set(Mutex::new(conn)).ok();
+    Ok(())
+}
+
+pub fn data_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Library/Application Support/com.mailbox.app")
+}
+
+const SCHEMA_VERSION: i64 = 2;
+
+fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);")?;
+    let version: i64 = conn
+        .query_row("SELECT value FROM settings WHERE key = 'schemaVersion'", [], |r| r.get::<_, String>(0))
+        .optional()?
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
+    if version < SCHEMA_VERSION {
+        conn.execute_batch("DROP TABLE IF EXISTS messages_fts; DROP TABLE IF EXISTS messages; DROP TABLE IF EXISTS folders;")?;
+    }
+    conn.execute_batch(include_str!("schema.sql"))?;
+    conn.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('schemaVersion', ?)",
+        [SCHEMA_VERSION.to_string()],
+    )?;
     Ok(())
 }
 
@@ -35,6 +61,12 @@ pub struct MessageRow {
     pub snippet: String,
     pub seen: i64,
     pub snoozed_until: Option<i64>,
+    pub from_email: Option<String>,
+    pub has_attach: i64,
+    pub unsub: Option<String>,
+    pub unsub_post: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ics: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,6 +101,11 @@ impl MessageRow {
             snippet: s("snippet")?,
             seen: r.get("seen")?,
             snoozed_until: r.get("snoozed_until")?,
+            from_email: r.get("from_email")?,
+            has_attach: r.get("has_attach")?,
+            unsub: r.get("unsub")?,
+            unsub_post: r.get("unsub_post")?,
+            ics: r.get("ics").ok().flatten(),
             text: r.get("text").ok().flatten(),
             html: r.get("html").ok().flatten(),
             cnt: r.get("cnt").ok(),
@@ -77,7 +114,8 @@ impl MessageRow {
 }
 
 const LIST_COLS: &str = "m.id, m.account_id, a.email AS account_email, m.folder, m.uid, m.thread_id, m.message_id,
-  m.refs, m.subject, m.from_addr, m.to_addr, m.date, m.snippet, m.seen, m.snoozed_until";
+  m.refs, m.subject, m.from_addr, m.to_addr, m.date, m.snippet, m.seen, m.snoozed_until,
+  m.from_email, m.has_attach, m.unsub, m.unsub_post";
 
 fn query(sql: &str, params: impl rusqlite::Params) -> Result<Vec<MessageRow>, String> {
     let c = conn();
@@ -126,7 +164,7 @@ pub fn list_threads(account_id: Option<i64>) -> Result<Vec<MessageRow>, String> 
 pub fn thread_messages(account_id: i64, thread_id: &str) -> Result<Vec<MessageRow>, String> {
     query(
         &format!(
-            "SELECT {LIST_COLS}, m.text, m.html FROM messages m JOIN accounts a ON a.id = m.account_id
+            "SELECT {LIST_COLS}, m.text, m.html, m.ics FROM messages m JOIN accounts a ON a.id = m.account_id
        WHERE m.account_id = ? AND m.thread_id = ?
        GROUP BY COALESCE(m.message_id, m.id) ORDER BY m.date"
         ),
@@ -233,5 +271,23 @@ mod tests {
     fn fts_query_quotes_words_and_strips_quotes() {
         assert_eq!(to_fts_query("  hello \"world\" OR "), "\"hello\"* \"world\"* \"OR\"*");
         assert_eq!(to_fts_query("   "), "");
+    }
+
+    #[test]
+    fn migrate_resets_mail_cache_but_keeps_accounts() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE accounts (id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT);
+             INSERT INTO accounts (email) VALUES ('a@b.c');
+             CREATE TABLE messages (id INTEGER PRIMARY KEY, account_id INTEGER, folder TEXT, uid INTEGER, thread_id TEXT);
+             INSERT INTO messages (account_id, folder, uid, thread_id) VALUES (1, 'INBOX', 1, 't');",
+        )
+        .unwrap();
+        migrate(&c).unwrap();
+        migrate(&c).unwrap();
+        let n = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(n("SELECT COUNT(*) FROM accounts"), 1);
+        assert_eq!(n("SELECT COUNT(*) FROM messages"), 0);
+        assert_eq!(n("SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name = 'from_email'"), 1);
     }
 }
