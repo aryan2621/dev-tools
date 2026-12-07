@@ -1,8 +1,9 @@
 use crate::accounts::{self, Account};
 use crate::db::{self, MessageRow, Settings};
 use crate::outbox::{self, Draft};
+use crate::rules::{self, Rule};
 use crate::templates::{self, Template};
-use crate::{ai, events, ics, launchd, sync};
+use crate::{ai, events, ics, launchd, sync, unsub};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -185,4 +186,41 @@ pub fn background_sender_set(on: bool) -> Result<(), String> {
 #[tauri::command]
 pub fn app_exe_path() -> Result<String, String> {
     launchd::exe_path()
+}
+
+#[tauri::command]
+pub fn rules_list() -> Result<Vec<Rule>, String> {
+    rules::list()
+}
+
+#[tauri::command]
+pub fn rules_add(field: String, contains: String, action: String) -> Result<(), String> {
+    rules::add(&field, &contains, &action)
+}
+
+#[tauri::command]
+pub fn rules_delete(id: i64) -> Result<(), String> {
+    rules::delete(id)
+}
+
+#[tauri::command]
+pub async fn sender_decide(email: String, decision: String) -> Result<(), String> {
+    let threads = db::set_sender(&email.to_lowercase(), &decision)?;
+    if decision == "block" {
+        for (account_id, thread_id) in threads {
+            mail_archive(account_id, thread_id).await?;
+        }
+    }
+    events::mail_changed();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn screener_list(account_id: Option<i64>) -> Result<Vec<MessageRow>, String> {
+    db::screener_threads(account_id)
+}
+
+#[tauri::command]
+pub async fn mail_unsubscribe(id: i64) -> Result<serde_json::Value, String> {
+    unsub::run(id).await
 }

@@ -16,6 +16,8 @@ export default function App(): React.JSX.Element {
   const [accounts, setAccounts] = useState<Account[]>([])
   const [filter, setFilter] = useState<number | null>(null)
   const [threads, setThreads] = useState<MessageRow[]>([])
+  const [screened, setScreened] = useState<MessageRow[]>([])
+  const [screenerView, setScreenerView] = useState(false)
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<MessageRow[] | null>(null)
@@ -32,9 +34,10 @@ export default function App(): React.JSX.Element {
 
   const load = useCallback(() => {
     api.listAccounts().then(setAccounts).catch(fail)
-    Promise.all([api.listThreads(filter), api.syncingAccounts()])
-      .then(([rows, syncing]) => {
+    Promise.all([api.listThreads(filter), api.syncingAccounts(), api.screenerList(filter)])
+      .then(([rows, syncing, unknown]) => {
         setThreads(rows)
+        setScreened(unknown)
         setLoading(!rows.length && syncing.some((id) => filter === null || id === filter))
       })
       .catch((e) => {
@@ -120,8 +123,16 @@ export default function App(): React.JSX.Element {
       <Sidebar
         accounts={accounts}
         filter={filter}
+        screenerCount={screened.length}
+        screenerActive={screenerView}
+        onScreener={() => {
+          setScreenerView(true)
+          setSelected(null)
+          clearSearch()
+        }}
         onFilter={(id) => {
           setFilter(id)
+          setScreenerView(false)
           setSelected(null)
           clearSearch()
         }}
@@ -149,7 +160,7 @@ export default function App(): React.JSX.Element {
           <Skeleton count={8} className="message-list" />
         ) : (
           <MessageList
-            rows={results ?? threads}
+            rows={results ?? (screenerView ? screened : threads)}
             selectedThreadId={selected?.threadId ?? null}
             showAccount={filter === null && accounts.length > 1}
             onSelect={(r) => setSelected({ accountId: r.account_id, threadId: r.thread_id })}
@@ -162,6 +173,7 @@ export default function App(): React.JSX.Element {
             key={`${selected.accountId}:${selected.threadId}`}
             accountId={selected.accountId}
             threadId={selected.threadId}
+            screener={screenerView && !results}
             onReply={(draft, withAi) => openComposer(draft, withAi ? selected : undefined)}
             onClosed={() => setSelected(null)}
             onError={setToast}

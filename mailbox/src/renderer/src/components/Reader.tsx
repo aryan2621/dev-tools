@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { openUrl } from '@tauri-apps/plugin-opener'
 import { replyHeaders, replySubject, type Draft, type Invite, type MessageRow } from '../../../shared/mail'
 import { api } from '../api'
 import { errorMessage, useAiStream } from '../lib'
@@ -55,12 +56,14 @@ function InviteCard({ id, onError }: { id: number; onError: (msg: string) => voi
 export default function Reader({
   accountId,
   threadId,
+  screener,
   onReply,
   onClosed,
   onError
 }: {
   accountId: number
   threadId: string
+  screener: boolean
   onReply: (draft: Draft, withAi: boolean) => void
   onClosed: () => void
   onError: (msg: string) => void
@@ -112,6 +115,18 @@ export default function Reader({
     )
   }
 
+  const unsubscribe = async (id: number): Promise<void> => {
+    try {
+      const r = await api.unsubscribe(id)
+      if (r === 'done') onError('Unsubscribe request sent')
+      else await openUrl(r.open)
+    } catch (e) {
+      onError(errorMessage(e))
+    }
+  }
+
+  const last = msgs[msgs.length - 1]
+
   if (!loaded) return <Skeleton count={3} className="reader" />
 
   return (
@@ -121,6 +136,13 @@ export default function Reader({
         <button onClick={() => reply(false)}>Reply</button>
         <button onClick={() => reply(true)}>Draft reply with AI</button>
         <button onClick={() => ai.start('summary', accountId, threadId)}>Summarize</button>
+        {screener && last?.from_email && (
+          <>
+            <button onClick={() => run(() => api.senderDecide(last.from_email!, 'allow'))}>Allow</button>
+            <button onClick={() => run(() => api.senderDecide(last.from_email!, 'block'))}>Block</button>
+          </>
+        )}
+        {last?.unsub && <button onClick={() => unsubscribe(last.id)}>Unsubscribe</button>}
         <button onClick={() => run(() => api.archive(accountId, threadId))}>Archive</button>
         <button onClick={() => run(() => api.setSeen(msgs[msgs.length - 1].id, false))}>Mark unread</button>
         <select

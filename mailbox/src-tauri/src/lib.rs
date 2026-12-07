@@ -7,8 +7,10 @@ mod ics;
 mod launchd;
 mod mcp;
 mod outbox;
+mod rules;
 mod sync;
 mod templates;
+mod unsub;
 
 use std::time::Duration;
 use tauri::Manager;
@@ -72,7 +74,13 @@ pub fn run() {
             commands::outbox_list,
             commands::background_sender_get,
             commands::background_sender_set,
-            commands::app_exe_path
+            commands::app_exe_path,
+            commands::rules_list,
+            commands::rules_add,
+            commands::rules_delete,
+            commands::sender_decide,
+            commands::screener_list,
+            commands::mail_unsubscribe
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

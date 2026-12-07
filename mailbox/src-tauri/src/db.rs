@@ -80,6 +80,7 @@ pub struct MessageRow {
 pub struct Settings {
     pub undo_seconds: String,
     pub ollama_model: String,
+    pub screener: String,
 }
 
 impl MessageRow {
@@ -132,19 +133,28 @@ pub fn get_settings() -> Result<Settings, String> {
             .map(|v| v.unwrap_or_else(|| default.to_string()))
             .map_err(|e| e.to_string())
     };
-    Ok(Settings { undo_seconds: value("undoSeconds", "10")?, ollama_model: value("ollamaModel", "llama3.1:8b")? })
+    Ok(Settings {
+        undo_seconds: value("undoSeconds", "10")?,
+        ollama_model: value("ollamaModel", "llama3.1:8b")?,
+        screener: value("screener", "0")?,
+    })
 }
 
 pub fn set_settings(s: serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
     let c = conn();
-    for (k, v) in s.iter().filter(|(k, _)| matches!(k.as_str(), "undoSeconds" | "ollamaModel")) {
+    for (k, v) in s.iter().filter(|(k, _)| matches!(k.as_str(), "undoSeconds" | "ollamaModel" | "screener")) {
         let v = v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
         c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v)).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
-pub fn list_threads(account_id: Option<i64>) -> Result<Vec<MessageRow>, String> {
+const KNOWN: &str = "COALESCE(t.from_email IN (SELECT email FROM senders WHERE decision = 'allow')
+  OR t.from_email = LOWER(t.account_email)
+  OR EXISTS (SELECT 1 FROM messages s WHERE s.account_id = t.account_id AND s.folder <> 'INBOX'
+    AND INSTR(LOWER(s.to_addr), t.from_email) > 0), 0)";
+
+fn inbox_threads(account_id: Option<i64>, screen: &str) -> Result<Vec<MessageRow>, String> {
     query(
         &format!(
             "SELECT * FROM (
@@ -154,11 +164,42 @@ pub fn list_threads(account_id: Option<i64>) -> Result<Vec<MessageRow>, String> 
         FROM messages m JOIN accounts a ON a.id = m.account_id
         WHERE m.folder = 'INBOX' AND m.archived = 0
           AND (m.snoozed_until IS NULL OR m.snoozed_until <= :now)
-          AND (:acc IS NULL OR m.account_id = :acc))
-      WHERE rn = 1 ORDER BY MAX(date, IFNULL(snoozed_until, 0)) DESC LIMIT 300"
+          AND (:acc IS NULL OR m.account_id = :acc)) t
+      WHERE rn = 1 AND COALESCE(t.from_email, '') NOT IN (SELECT email FROM senders WHERE decision = 'block') {screen}
+      ORDER BY MAX(date, IFNULL(snoozed_until, 0)) DESC LIMIT 300"
         ),
         named_params! { ":now": now_ms(), ":acc": account_id },
     )
+}
+
+pub fn list_threads(account_id: Option<i64>) -> Result<Vec<MessageRow>, String> {
+    let screen = if get_settings()?.screener == "1" { format!("AND {KNOWN}") } else { String::new() };
+    inbox_threads(account_id, &screen)
+}
+
+pub fn screener_threads(account_id: Option<i64>) -> Result<Vec<MessageRow>, String> {
+    if get_settings()?.screener != "1" {
+        return Ok(vec![]);
+    }
+    inbox_threads(account_id, &format!("AND NOT {KNOWN}"))
+}
+
+pub fn sender_decision(email: &str) -> Result<Option<String>, String> {
+    conn()
+        .query_row("SELECT decision FROM senders WHERE email = ?", [email], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())
+}
+
+pub fn set_sender(email: &str, decision: &str) -> Result<Vec<(i64, String)>, String> {
+    let c = conn();
+    c.execute("INSERT OR REPLACE INTO senders (email, decision) VALUES (?, ?)", (email, decision))
+        .map_err(|e| e.to_string())?;
+    let mut stmt = c
+        .prepare("SELECT DISTINCT account_id, thread_id FROM messages WHERE folder = 'INBOX' AND archived = 0 AND from_email = ?")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([email], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?;
+    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
 }
 
 pub fn thread_messages(account_id: i64, thread_id: &str) -> Result<Vec<MessageRow>, String> {

@@ -567,3 +567,10 @@ button.link:hover:not(:disabled) {
   align-items: center;
   gap: 6px;
 }
+
+.rule {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+}

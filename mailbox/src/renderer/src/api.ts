@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import type { Account, AiKind, Draft, Invite, MessageRow, PendingSend, Settings, Template } from '../../shared/mail'
+import type { Account, AiKind, Draft, Invite, MessageRow, PendingSend, Rule, Settings, Template } from '../../shared/mail'
 
 function on<T>(event: string, fn: (payload: T) => void): () => void {
   const unlisten = listen<T>(event, (e) => fn(e.payload))
@@ -41,6 +41,14 @@ export const api = {
   deleteTemplate: (id: number) => invoke<void>('templates_delete', { id }),
   inviteParse: (id: number) => invoke<Invite>('invite_parse', { id }),
   inviteRespond: (id: number, accept: boolean) => invoke<number>('invite_respond', { id, accept }),
+  rulesList: () => invoke<Rule[]>('rules_list'),
+  rulesAdd: (field: Rule['field'], contains: string, action: Rule['action']) =>
+    invoke<void>('rules_add', { field, contains, action }),
+  rulesDelete: (id: number) => invoke<void>('rules_delete', { id }),
+  senderDecide: (email: string, decision: 'allow' | 'block') =>
+    invoke<void>('sender_decide', { email, decision }),
+  screenerList: (accountId: number | null) => invoke<MessageRow[]>('screener_list', { accountId }),
+  unsubscribe: (id: number) => invoke<'done' | { open: string }>('mail_unsubscribe', { id }),
   onMailChanged: (fn: () => void) => on<null>('mail:changed', () => fn()),
   onAiChunk: (fn: (reqId: string, text: string) => void) =>
     on<{ reqId: string; text: string }>('ai:chunk', (p) => fn(p.reqId, p.text)),
