@@ -49,6 +49,11 @@ pub fn mail_list(account_id: Option<i64>) -> Result<Vec<MessageRow>, String> {
 }
 
 #[tauri::command]
+pub async fn mail_load_older(account_id: Option<i64>) -> Result<usize, String> {
+    sync::load_older(account_id).await
+}
+
+#[tauri::command]
 pub fn mail_thread(account_id: i64, thread_id: String) -> Result<Vec<MessageRow>, String> {
     db::thread_messages(account_id, &thread_id)
 }
@@ -186,6 +191,16 @@ pub fn background_sender_set(on: bool) -> Result<(), String> {
 #[tauri::command]
 pub fn app_exe_path() -> Result<String, String> {
     launchd::exe_path()
+}
+
+#[tauri::command]
+pub async fn mcp_registered() -> bool {
+    tauri::async_runtime::spawn_blocking(crate::mcp::registered).await.unwrap_or(false)
+}
+
+#[tauri::command]
+pub async fn mcp_register(on: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || crate::mcp::register(on)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { MessageRow } from '../../../shared/mail'
 
 type Props = {
@@ -5,6 +6,7 @@ type Props = {
   selectedThreadId: string | null
   showAccount: boolean
   onSelect: (row: MessageRow) => void
+  onLoadMore?: () => Promise<void>
 }
 
 function senderName(from: string): string {
@@ -18,8 +20,13 @@ function formatDate(ms: number): string {
     : d.toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
 
-export default function MessageList({ rows, selectedThreadId, showAccount, onSelect }: Props): React.JSX.Element {
-  if (!rows.length) return <div className="empty">No messages</div>
+export default function MessageList({ rows, selectedThreadId, showAccount, onSelect, onLoadMore }: Props): React.JSX.Element {
+  const [loadingMore, setLoadingMore] = useState(false)
+  const loadMore = (): void => {
+    setLoadingMore(true)
+    onLoadMore?.().finally(() => setLoadingMore(false))
+  }
+  if (!rows.length && !onLoadMore) return <div className="empty">No messages</div>
   return (
     <ul className="message-list">
       {rows.map((r) => (
@@ -45,6 +52,13 @@ export default function MessageList({ rows, selectedThreadId, showAccount, onSel
           {showAccount && <div className="row-account">{r.account_email}</div>}
         </li>
       ))}
+      {onLoadMore && (
+        <li className="load-more">
+          <button onClick={loadMore} disabled={loadingMore}>
+            {loadingMore ? <span className="spinner inline" role="status" aria-label="Loading" /> : 'Load older mail'}
+          </button>
+        </li>
+      )}
     </ul>
   )
 }

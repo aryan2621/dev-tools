@@ -166,7 +166,7 @@ fn inbox_threads(account_id: Option<i64>, screen: &str) -> Result<Vec<MessageRow
           AND (m.snoozed_until IS NULL OR m.snoozed_until <= :now)
           AND (:acc IS NULL OR m.account_id = :acc)) t
       WHERE rn = 1 AND COALESCE(t.from_email, '') NOT IN (SELECT email FROM senders WHERE decision = 'block') {screen}
-      ORDER BY MAX(date, IFNULL(snoozed_until, 0)) DESC LIMIT 300"
+      ORDER BY MAX(date, IFNULL(snoozed_until, 0)) DESC LIMIT 2000"
         ),
         named_params! { ":now": now_ms(), ":acc": account_id },
     )

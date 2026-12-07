@@ -120,3 +120,29 @@ pub async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     server.serve(rmcp::transport::stdio()).await?.waiting().await?;
     Ok(())
 }
+
+fn claude_cli(script: &str) -> Result<std::process::Output, String> {
+    let exe = crate::launchd::exe_path()?;
+    std::process::Command::new("/bin/zsh")
+        .args(["-lc", script, &exe])
+        .output()
+        .map_err(|e| format!("Could not run Claude Code: {e}"))
+}
+
+pub fn registered() -> bool {
+    claude_cli("claude mcp get mailbox").map(|o| o.status.success()).unwrap_or(false)
+}
+
+pub fn register(on: bool) -> Result<(), String> {
+    let script = if on {
+        r#"claude mcp remove -s user mailbox >/dev/null 2>&1; claude mcp add -s user mailbox -- "$0" --mcp"#
+    } else {
+        "claude mcp remove -s user mailbox"
+    };
+    let out = claude_cli(script)?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}

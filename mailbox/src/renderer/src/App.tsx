@@ -28,6 +28,7 @@ export default function App(): React.JSX.Element {
   const [pending, setPending] = useState<Pending | null>(null)
   const [now, setNow] = useState(Date.now())
   const [toast, setToast] = useState('')
+  const [notice, setNotice] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
 
   const fail = useCallback((e: unknown) => setToast(errorMessage(e)), [])
@@ -51,6 +52,15 @@ export default function App(): React.JSX.Element {
     return api.onMailChanged(load)
   }, [load])
 
+  const loadOlder = (): Promise<void> =>
+    api
+      .loadOlder(filter)
+      .then((n) => {
+        if (n === 0) setNotice('No more emails to fetch')
+        load()
+      })
+      .catch(fail)
+
   useEffect(() => api.onToast(setToast), [])
 
   useEffect(() => {
@@ -58,6 +68,12 @@ export default function App(): React.JSX.Element {
     const t = setTimeout(() => setToast(''), 6000)
     return () => clearTimeout(t)
   }, [toast])
+
+  useEffect(() => {
+    if (!notice) return
+    const t = setTimeout(() => setNotice(''), 4000)
+    return () => clearTimeout(t)
+  }, [notice])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -164,6 +180,7 @@ export default function App(): React.JSX.Element {
             selectedThreadId={selected?.threadId ?? null}
             showAccount={filter === null && accounts.length > 1}
             onSelect={(r) => setSelected({ accountId: r.account_id, threadId: r.thread_id })}
+            onLoadMore={results || screenerView ? undefined : loadOlder}
           />
         )}
       </section>
@@ -211,6 +228,11 @@ export default function App(): React.JSX.Element {
       {toast && (
         <div className="toast" onClick={() => setToast('')}>
           {toast}
+        </div>
+      )}
+      {notice && (
+        <div className="notice" role="status" onClick={() => setNotice('')}>
+          {notice}
         </div>
       )}
     </div>

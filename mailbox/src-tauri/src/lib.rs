@@ -47,7 +47,7 @@ pub fn run() {
                     events::mail_changed();
                 }
             });
-            accounts::start_all();
+            std::thread::spawn(accounts::start_all);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -58,6 +58,7 @@ pub fn run() {
             commands::settings_get,
             commands::settings_set,
             commands::mail_list,
+            commands::mail_load_older,
             commands::mail_thread,
             commands::mail_set_seen,
             commands::mail_archive,
@@ -75,6 +76,8 @@ pub fn run() {
             commands::background_sender_get,
             commands::background_sender_set,
             commands::app_exe_path,
+            commands::mcp_registered,
+            commands::mcp_register,
             commands::rules_list,
             commands::rules_add,
             commands::rules_delete,

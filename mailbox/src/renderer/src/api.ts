@@ -17,6 +17,7 @@ export const api = {
   removeAccount: (id: number) => invoke<void>('accounts_remove', { id }),
   getSettings: () => invoke<Settings>('settings_get'),
   setSettings: (s: Partial<Settings>) => invoke<void>('settings_set', { s }),
+  loadOlder: (accountId: number | null) => invoke<number>('mail_load_older', { accountId }),
   listThreads: (accountId: number | null) => invoke<MessageRow[]>('mail_list', { accountId }),
   thread: (accountId: number, threadId: string) =>
     invoke<MessageRow[]>('mail_thread', { accountId, threadId }),
@@ -33,6 +34,8 @@ export const api = {
   backgroundSender: () => invoke<boolean>('background_sender_get'),
   setBackgroundSender: (on: boolean) => invoke<void>('background_sender_set', { on }),
   appExePath: () => invoke<string>('app_exe_path'),
+  mcpRegistered: () => invoke<boolean>('mcp_registered'),
+  setMcpRegistered: (on: boolean) => invoke<void>('mcp_register', { on }),
   runAi: (reqId: string, kind: AiKind, accountId: number, threadId: string) =>
     invoke<void>('ai_run', { reqId, kind, accountId, threadId }),
   listTemplates: () => invoke<Template[]>('templates_list'),

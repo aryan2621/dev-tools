@@ -16,6 +16,7 @@ const HOST: &str = "imap.gmail.com";
 const SYNC_DAYS: u64 = 90;
 const RESYNC: Duration = Duration::from_secs(300);
 const BATCH: usize = 500;
+const OLDER: usize = 50;
 const DEFAULT_ALL: &str = "[Gmail]/All Mail";
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -417,6 +418,42 @@ pub async fn archive(account_id: i64, uids: Vec<u32>) -> Result<(), String> {
     }
     s.logout().await.ok();
     Ok(())
+}
+
+async fn load_older_account(account_id: i64) -> R<usize> {
+    let min: Option<u32> = db::conn()
+        .query_row("SELECT MIN(uid) FROM messages WHERE account_id = ? AND folder = 'INBOX'", [account_id], |r| r.get(0))
+        .map_err(err)?;
+    let query = match min {
+        Some(1) => return Ok(0),
+        Some(m) => format!("UID 1:{}", m - 1),
+        None => "ALL".to_string(),
+    };
+    let (email, pass) = creds(account_id)?;
+    let mut s = connect(&email, &pass).await?;
+    s.select("INBOX").await.map_err(err)?;
+    let mut uids: Vec<u32> = s.uid_search(query).await.map_err(err)?.into_iter().collect();
+    uids.sort_unstable();
+    uids.drain(..uids.len().saturating_sub(OLDER));
+    let mut added = 0;
+    if !uids.is_empty() {
+        let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        added = fetch_into(&mut s, account_id, "INBOX", &set, 0).await?.0.len();
+    }
+    s.logout().await.ok();
+    Ok(added)
+}
+
+pub async fn load_older(account_id: Option<i64>) -> Result<usize, String> {
+    let ids: Vec<i64> = accounts().keys().copied().filter(|id| account_id.map_or(true, |a| a == *id)).collect();
+    let mut added = 0;
+    for id in ids {
+        added += load_older_account(id).await?;
+    }
+    if added > 0 {
+        events::mail_changed();
+    }
+    Ok(added)
 }
 
 pub struct Found {

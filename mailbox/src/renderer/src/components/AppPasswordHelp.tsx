@@ -24,6 +24,12 @@ export default function AppPasswordHelp(): React.JSX.Element {
                 {title}
               </button>
               <div>{detail}</div>
+              <div className="help-url">
+                <input readOnly value={url} onFocus={(e) => e.currentTarget.select()} />
+                <button type="button" onClick={() => navigator.clipboard.writeText(url)}>
+                  Copy
+                </button>
+              </div>
             </li>
           ))}
           <li>

@@ -3,7 +3,6 @@ import { openUrl } from '@tauri-apps/plugin-opener'
 import { replyHeaders, replySubject, type Draft, type Invite, type MessageRow } from '../../../shared/mail'
 import { api } from '../api'
 import { errorMessage, useAiStream } from '../lib'
-import Skeleton from './Skeleton'
 import MailFrame from './MailFrame'
 
 function snoozeTime(kind: string): number {
@@ -127,7 +126,7 @@ export default function Reader({
 
   const last = msgs[msgs.length - 1]
 
-  if (!loaded) return <Skeleton count={3} className="reader" />
+  if (!loaded) return <div className="spinner" role="status" aria-label="Loading" />
 
   return (
     <div className="reader">
