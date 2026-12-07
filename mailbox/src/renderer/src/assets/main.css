@@ -500,3 +500,36 @@ button.link:hover:not(:disabled) {
     animation: none;
   }
 }
+
+.row-attach {
+  margin-right: 4px;
+}
+
+.composer-extras {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--fg-dim);
+  font-size: 12px;
+}
+
+.attach-chip:hover {
+  background: var(--bg-hover);
+}
+
+.attach-chip button {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}

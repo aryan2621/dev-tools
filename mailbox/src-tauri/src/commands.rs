@@ -1,6 +1,7 @@
 use crate::accounts::{self, Account};
 use crate::db::{self, MessageRow, Settings};
 use crate::outbox::{self, Draft};
+use crate::templates::{self, Template};
 use crate::{ai, events, sync};
 use serde::Serialize;
 
@@ -115,4 +116,19 @@ pub async fn ai_run(req_id: String, kind: String, account_id: i64, thread_id: St
     let (acc, _) = accounts::get(account_id)?;
     let model = db::get_settings()?.ollama_model;
     ai::run(&req_id, &kind, &acc.email, ai::thread_to_prompt(&msgs, 10, 4000), &model).await
+}
+
+#[tauri::command]
+pub fn templates_list() -> Result<Vec<Template>, String> {
+    templates::list()
+}
+
+#[tauri::command]
+pub fn templates_save(name: String, subject: String, text: String) -> Result<Template, String> {
+    templates::save(name, subject, text)
+}
+
+#[tauri::command]
+pub fn templates_delete(id: i64) -> Result<(), String> {
+    templates::delete(id)
 }
