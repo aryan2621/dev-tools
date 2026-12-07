@@ -4,7 +4,6 @@ export type MessageRow = {
   id: number
   account_id: number
   account_email: string
-  folder: string
   uid: number
   thread_id: string
   message_id: string | null
@@ -15,7 +14,12 @@ export type MessageRow = {
   date: number
   snippet: string
   seen: number
+  flagged: number
+  pinned: number
+  labels: string[]
   snoozed_until: number | null
+  remind_at: number | null
+  attachments: AttachmentMeta[]
   from_email: string | null
   has_attach: number
   unsub: string | null
@@ -25,6 +29,12 @@ export type MessageRow = {
   html?: string | null
   cnt?: number
 }
+
+export type AttachmentMeta = { name: string; mime: string; size: number }
+
+export type View = 'inbox' | 'sent' | 'drafts' | 'starred' | 'pinned' | 'snoozed' | 'all' | 'screener' | `label:${string}`
+
+export type MoveTarget = 'trash' | 'spam'
 
 export type Draft = {
   accountId: number
@@ -41,7 +51,7 @@ export type Draft = {
 export type Attachment = { name: string; mime: string; dataB64: string }
 export type Template = { id: number; name: string; subject: string; text: string }
 
-export type Settings = { undoSeconds: string; ollamaModel: string; screener: string }
+export type Settings = { undoSeconds: string; ollamaModel: string; screener: string; downloadAll: string }
 export type PendingSend = {
   id: number
   accountId: number

@@ -1,5 +1,5 @@
 use rusqlite::{named_params, Connection, OptionalExtension, Row};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -20,7 +20,7 @@ pub fn data_dir() -> std::path::PathBuf {
         .join("Library/Application Support/com.mailbox.app")
 }
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);")?;
@@ -30,7 +30,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         .and_then(|v| v.parse().ok())
         .unwrap_or(1);
     if version < SCHEMA_VERSION {
-        conn.execute_batch("DROP TABLE IF EXISTS messages_fts; DROP TABLE IF EXISTS messages; DROP TABLE IF EXISTS folders;")?;
+        conn.execute_batch("DROP TABLE IF EXISTS messages_fts; DROP TABLE IF EXISTS messages; DROP TABLE IF EXISTS folders; DROP TABLE IF EXISTS labels;")?;
     }
     conn.execute_batch(include_str!("schema.sql"))?;
     conn.execute(
@@ -49,7 +49,6 @@ pub struct MessageRow {
     pub id: i64,
     pub account_id: i64,
     pub account_email: String,
-    pub folder: String,
     pub uid: i64,
     pub thread_id: String,
     pub message_id: Option<String>,
@@ -60,7 +59,12 @@ pub struct MessageRow {
     pub date: i64,
     pub snippet: String,
     pub seen: i64,
+    pub flagged: i64,
+    pub pinned: i64,
+    pub labels: Vec<String>,
     pub snoozed_until: Option<i64>,
+    pub remind_at: Option<i64>,
+    pub attachments: Vec<AttachmentMeta>,
     pub from_email: Option<String>,
     pub has_attach: i64,
     pub unsub: Option<String>,
@@ -75,12 +79,20 @@ pub struct MessageRow {
     pub cnt: Option<i64>,
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+pub struct AttachmentMeta {
+    pub name: String,
+    pub mime: String,
+    pub size: usize,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub undo_seconds: String,
     pub ollama_model: String,
     pub screener: String,
+    pub download_all: String,
 }
 
 impl MessageRow {
@@ -90,7 +102,6 @@ impl MessageRow {
             id: r.get("id")?,
             account_id: r.get("account_id")?,
             account_email: r.get("account_email")?,
-            folder: r.get("folder")?,
             uid: r.get("uid")?,
             thread_id: r.get("thread_id")?,
             message_id: r.get("message_id")?,
@@ -101,7 +112,12 @@ impl MessageRow {
             date: r.get::<_, Option<i64>>("date")?.unwrap_or(0),
             snippet: s("snippet")?,
             seen: r.get("seen")?,
+            flagged: r.get("flagged")?,
+            pinned: r.get("pinned")?,
+            labels: serde_json::from_str(&s("labels")?).unwrap_or_default(),
             snoozed_until: r.get("snoozed_until")?,
+            remind_at: r.get("remind_at")?,
+            attachments: serde_json::from_str(&s("attachments")?).unwrap_or_default(),
             from_email: r.get("from_email")?,
             has_attach: r.get("has_attach")?,
             unsub: r.get("unsub")?,
@@ -114,9 +130,17 @@ impl MessageRow {
     }
 }
 
-const LIST_COLS: &str = "m.id, m.account_id, a.email AS account_email, m.folder, m.uid, m.thread_id, m.message_id,
-  m.refs, m.subject, m.from_addr, m.to_addr, m.date, m.snippet, m.seen, m.snoozed_until,
-  m.from_email, m.has_attach, m.unsub, m.unsub_post";
+const LIST_COLS: &str = "m.id, m.account_id, a.email AS account_email, m.uid, m.thread_id, m.message_id,
+  m.refs, m.subject, m.from_addr, m.to_addr, m.date, m.snippet, m.seen, m.flagged, m.pinned, m.labels,
+  m.snoozed_until, m.remind_at, m.from_email, m.has_attach, m.attachments, m.unsub, m.unsub_post";
+
+pub const INBOX: &str = "\\Inbox";
+pub const SENT: &str = "\\Sent";
+pub const DRAFT: &str = "\\Draft";
+
+pub fn has_label(alias: &str, label: &str) -> String {
+    format!("EXISTS (SELECT 1 FROM json_each({alias}.labels) WHERE value = '{}')", label.replace('\'', "''"))
+}
 
 fn query(sql: &str, params: impl rusqlite::Params) -> Result<Vec<MessageRow>, String> {
     let c = conn();
@@ -137,51 +161,160 @@ pub fn get_settings() -> Result<Settings, String> {
         undo_seconds: value("undoSeconds", "10")?,
         ollama_model: value("ollamaModel", "llama3.1:8b")?,
         screener: value("screener", "0")?,
+        download_all: value("downloadAll", "1")?,
     })
 }
 
 pub fn set_settings(s: serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
     let c = conn();
-    for (k, v) in s.iter().filter(|(k, _)| matches!(k.as_str(), "undoSeconds" | "ollamaModel" | "screener")) {
+    for (k, v) in s.iter().filter(|(k, _)| matches!(k.as_str(), "undoSeconds" | "ollamaModel" | "screener" | "downloadAll")) {
         let v = v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
         c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v)).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
-const KNOWN: &str = "COALESCE(t.from_email IN (SELECT email FROM senders WHERE decision = 'allow')
+fn known() -> String {
+    format!(
+        "COALESCE(t.from_email IN (SELECT email FROM senders WHERE decision = 'allow')
   OR t.from_email = LOWER(t.account_email)
-  OR EXISTS (SELECT 1 FROM messages s WHERE s.account_id = t.account_id AND s.folder <> 'INBOX'
-    AND INSTR(LOWER(s.to_addr), t.from_email) > 0), 0)";
+  OR EXISTS (SELECT 1 FROM messages s WHERE s.account_id = t.account_id AND {}
+    AND INSTR(LOWER(s.to_addr), t.from_email) > 0), 0)",
+        has_label("s", SENT)
+    )
+}
 
-fn inbox_threads(account_id: Option<i64>, screen: &str) -> Result<Vec<MessageRow>, String> {
+fn view_filter(view: &str) -> String {
+    let not_draft = format!("NOT {}", has_label("m", DRAFT));
+    match view {
+        "inbox" | "screener" => format!("{} AND (m.snoozed_until IS NULL OR m.snoozed_until <= :now)", has_label("m", INBOX)),
+        "sent" => has_label("m", SENT),
+        "drafts" => has_label("m", DRAFT),
+        "starred" => format!("m.flagged = 1 AND {not_draft}"),
+        "pinned" => format!("m.pinned = 1 AND {not_draft}"),
+        "snoozed" => "m.snoozed_until > :now".to_string(),
+        "all" => not_draft,
+        v => match v.strip_prefix("label:") {
+            Some(l) => has_label("m", l),
+            None => "0".to_string(),
+        },
+    }
+}
+
+pub fn list_view(account_id: Option<i64>, view: &str) -> Result<Vec<MessageRow>, String> {
+    let screen = match view {
+        "inbox" if get_settings()?.screener == "1" => format!("AND {}", known()),
+        "screener" if get_settings()?.screener != "1" => return Ok(vec![]),
+        "screener" => format!("AND NOT {}", known()),
+        _ => String::new(),
+    };
+    let blocked = if matches!(view, "inbox" | "screener") {
+        "AND COALESCE(t.from_email, '') NOT IN (SELECT email FROM senders WHERE decision = 'block')"
+    } else {
+        ""
+    };
     query(
         &format!(
-            "SELECT * FROM (
+            "WITH hit AS (SELECT DISTINCT m.account_id, m.thread_id FROM messages m
+          WHERE {filter} AND (:acc IS NULL OR m.account_id = :acc))
+      SELECT * FROM (
         SELECT {LIST_COLS},
           ROW_NUMBER() OVER (PARTITION BY m.account_id, m.thread_id ORDER BY m.date DESC) AS rn,
-          COUNT(*) OVER (PARTITION BY m.account_id, m.thread_id) AS cnt
+          COUNT(*) OVER (PARTITION BY m.account_id, m.thread_id) AS cnt,
+          MAX(m.pinned) OVER (PARTITION BY m.account_id, m.thread_id) AS tpin
         FROM messages m JOIN accounts a ON a.id = m.account_id
-        WHERE m.folder = 'INBOX' AND m.archived = 0
-          AND (m.snoozed_until IS NULL OR m.snoozed_until <= :now)
-          AND (:acc IS NULL OR m.account_id = :acc)) t
-      WHERE rn = 1 AND COALESCE(t.from_email, '') NOT IN (SELECT email FROM senders WHERE decision = 'block') {screen}
-      ORDER BY MAX(date, IFNULL(snoozed_until, 0)) DESC LIMIT 2000"
+        JOIN hit h ON h.account_id = m.account_id AND h.thread_id = m.thread_id) t
+      WHERE rn = 1 {blocked} {screen}
+      ORDER BY tpin DESC, MAX(date, IFNULL(snoozed_until, 0)) DESC LIMIT 2000",
+            filter = view_filter(view)
         ),
         named_params! { ":now": now_ms(), ":acc": account_id },
     )
 }
 
 pub fn list_threads(account_id: Option<i64>) -> Result<Vec<MessageRow>, String> {
-    let screen = if get_settings()?.screener == "1" { format!("AND {KNOWN}") } else { String::new() };
-    inbox_threads(account_id, &screen)
+    list_view(account_id, "inbox")
 }
 
 pub fn screener_threads(account_id: Option<i64>) -> Result<Vec<MessageRow>, String> {
-    if get_settings()?.screener != "1" {
-        return Ok(vec![]);
+    list_view(account_id, "screener")
+}
+
+pub fn labels_list(account_id: Option<i64>) -> Result<Vec<String>, String> {
+    let c = conn();
+    let mut stmt = c
+        .prepare("SELECT DISTINCT name FROM labels WHERE ?1 IS NULL OR account_id = ?1 ORDER BY name COLLATE NOCASE")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([account_id], |r| r.get(0)).map_err(|e| e.to_string())?;
+    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+}
+
+pub fn set_labels_list(account_id: i64, names: &[String]) -> Result<(), String> {
+    let c = conn();
+    c.execute("DELETE FROM labels WHERE account_id = ?", [account_id]).map_err(|e| e.to_string())?;
+    for n in names {
+        c.execute("INSERT OR IGNORE INTO labels (account_id, name) VALUES (?, ?)", (account_id, n))
+            .map_err(|e| e.to_string())?;
     }
-    inbox_threads(account_id, &format!("AND NOT {KNOWN}"))
+    Ok(())
+}
+
+pub fn update_labels(account_id: i64, thread_id: &str, add: &[&str], remove: &[&str]) -> Result<(), String> {
+    let c = conn();
+    let mut stmt = c
+        .prepare("SELECT id, labels FROM messages WHERE account_id = ? AND thread_id = ?")
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<(i64, String)> = stmt
+        .query_map((account_id, thread_id), |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    for (id, raw) in rows {
+        let mut labels: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+        labels.retain(|l| !remove.contains(&l.as_str()));
+        for a in add {
+            if !labels.iter().any(|l| l == a) {
+                labels.push(a.to_string());
+            }
+        }
+        c.execute(
+            "UPDATE messages SET labels = ? WHERE id = ?",
+            (serde_json::to_string(&labels).map_err(|e| e.to_string())?, id),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn set_thread_flag(account_id: i64, thread_id: &str, column: &str, on: bool) -> Result<(), String> {
+    let column = match column {
+        "flagged" => "flagged",
+        "pinned" => "pinned",
+        _ => return Err("unknown flag".into()),
+    };
+    conn()
+        .execute(
+            &format!("UPDATE messages SET {column} = ? WHERE account_id = ? AND thread_id = ?"),
+            (on as i64, account_id, thread_id),
+        )
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+pub fn delete_thread(account_id: i64, thread_id: &str) -> Result<(), String> {
+    conn()
+        .execute("DELETE FROM messages WHERE account_id = ? AND thread_id = ?", (account_id, thread_id))
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+pub fn thread_uids(account_id: i64, thread_id: &str) -> Result<Vec<u32>, String> {
+    let c = conn();
+    let mut stmt = c
+        .prepare("SELECT uid FROM messages WHERE account_id = ? AND thread_id = ?")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt.query_map((account_id, thread_id), |r| r.get(0)).map_err(|e| e.to_string())?;
+    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
 }
 
 pub fn sender_decision(email: &str) -> Result<Option<String>, String> {
@@ -196,7 +329,7 @@ pub fn set_sender(email: &str, decision: &str) -> Result<Vec<(i64, String)>, Str
     c.execute("INSERT OR REPLACE INTO senders (email, decision) VALUES (?, ?)", (email, decision))
         .map_err(|e| e.to_string())?;
     let mut stmt = c
-        .prepare("SELECT DISTINCT account_id, thread_id FROM messages WHERE folder = 'INBOX' AND archived = 0 AND from_email = ?")
+        .prepare(&format!("SELECT DISTINCT account_id, thread_id FROM messages m WHERE {} AND from_email = ?", has_label("m", INBOX)))
         .map_err(|e| e.to_string())?;
     let rows = stmt.query_map([email], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?;
     rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
@@ -228,15 +361,15 @@ pub fn search_local(q: &str) -> Result<Vec<MessageRow>, String> {
     )
 }
 
-pub fn messages_by_uid(account_id: i64, folder: &str, uids: &[u32]) -> Result<Vec<MessageRow>, String> {
+pub fn messages_by_uid(account_id: i64, uids: &[u32]) -> Result<Vec<MessageRow>, String> {
     let mut out = vec![];
     for uid in uids {
         out.extend(query(
             &format!(
                 "SELECT {LIST_COLS} FROM messages m JOIN accounts a ON a.id = m.account_id
-     WHERE m.account_id = ? AND m.folder = ? AND m.uid = ?"
+     WHERE m.account_id = ? AND m.uid = ?"
             ),
-            (account_id, folder, uid),
+            (account_id, uid),
         )?);
     }
     Ok(out)
@@ -264,20 +397,14 @@ pub fn mark_seen(id: i64, account_id: i64, message_id: Option<&str>, seen: bool)
 pub fn inbox_uids(account_id: i64, thread_id: &str) -> Result<Vec<u32>, String> {
     let c = conn();
     let mut stmt = c
-        .prepare("SELECT uid FROM messages WHERE account_id = ? AND thread_id = ? AND folder = 'INBOX'")
+        .prepare(&format!("SELECT uid FROM messages m WHERE account_id = ? AND thread_id = ? AND {}", has_label("m", INBOX)))
         .map_err(|e| e.to_string())?;
     let rows = stmt.query_map((account_id, thread_id), |r| r.get(0)).map_err(|e| e.to_string())?;
     rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
 }
 
 pub fn mark_archived(account_id: i64, thread_id: &str) -> Result<(), String> {
-    conn()
-        .execute(
-            "UPDATE messages SET archived = 1 WHERE account_id = ? AND thread_id = ? AND folder = 'INBOX'",
-            (account_id, thread_id),
-        )
-        .map(drop)
-        .map_err(|e| e.to_string())
+    update_labels(account_id, thread_id, &[], &[INBOX])
 }
 
 pub fn snooze(account_id: i64, thread_id: &str, until: Option<i64>) -> Result<(), String> {
@@ -329,6 +456,32 @@ mod tests {
         let n = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
         assert_eq!(n("SELECT COUNT(*) FROM accounts"), 1);
         assert_eq!(n("SELECT COUNT(*) FROM messages"), 0);
-        assert_eq!(n("SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name = 'from_email'"), 1);
+        assert_eq!(n("SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name = 'labels'"), 1);
+    }
+
+    #[test]
+    fn views_filter_by_label() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        c.execute_batch(
+            r#"INSERT INTO accounts (id, email) VALUES (1, 'me@x.com');
+             INSERT INTO messages (account_id, uid, thread_id, date, labels) VALUES
+               (1, 1, 'a', 1, '["\\Inbox","Work"]'), (1, 2, 'a', 2, '["\\Sent"]'),
+               (1, 3, 'b', 3, '["Work"]'), (1, 4, 'c', 4, '["\\Draft"]');"#,
+        )
+        .unwrap();
+        let count = |v: &str| {
+            c.query_row(
+                &format!("SELECT COUNT(DISTINCT thread_id) FROM messages m WHERE {}", view_filter(v).replace(":now", "0")),
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(count("inbox"), 1);
+        assert_eq!(count("sent"), 1);
+        assert_eq!(count("label:Work"), 2);
+        assert_eq!(count("all"), 2);
+        assert_eq!(count("drafts"), 1);
     }
 }

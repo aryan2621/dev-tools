@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import type { Account, AiKind, Draft, Invite, MessageRow, PendingSend, Rule, Settings, Template } from '../../shared/mail'
+import type { Account, AiKind, Draft, Invite, MessageRow, MoveTarget, PendingSend, Rule, Settings, Template, View } from '../../shared/mail'
 
 function on<T>(event: string, fn: (payload: T) => void): () => void {
   const unlisten = listen<T>(event, (e) => fn(e.payload))
@@ -18,7 +18,14 @@ export const api = {
   getSettings: () => invoke<Settings>('settings_get'),
   setSettings: (s: Partial<Settings>) => invoke<void>('settings_set', { s }),
   loadOlder: (accountId: number | null) => invoke<number>('mail_load_older', { accountId }),
-  listThreads: (accountId: number | null) => invoke<MessageRow[]>('mail_list', { accountId }),
+  listThreads: (accountId: number | null, view: View = 'inbox') => invoke<MessageRow[]>('mail_list', { accountId, view }),
+  labels: (accountId: number | null) => invoke<string[]>('labels_list', { accountId }),
+  star: (accountId: number, threadId: string, on: boolean) => invoke<void>('mail_star', { accountId, threadId, on }),
+  pin: (accountId: number, threadId: string, on: boolean) => invoke<void>('mail_pin', { accountId, threadId, on }),
+  label: (accountId: number, threadId: string, label: string, add: boolean) =>
+    invoke<void>('mail_label', { accountId, threadId, label, add }),
+  move: (accountId: number, threadId: string, target: MoveTarget) =>
+    invoke<void>('mail_move', { accountId, threadId, target }),
   thread: (accountId: number, threadId: string) =>
     invoke<MessageRow[]>('mail_thread', { accountId, threadId }),
   setSeen: (id: number, seen: boolean) => invoke<void>('mail_set_seen', { id, seen }),

@@ -39,6 +39,9 @@ pub fn delete(id: i64) -> Result<(), String> {
 
 async fn run(id: i64, rules: &[Rule]) -> Result<(), String> {
     let Some(m) = db::get_message(id)? else { return Ok(()) };
+    if !m.labels.iter().any(|l| l == db::INBOX) {
+        return Ok(());
+    }
     if db::sender_decision(m.from_email.as_deref().unwrap_or(""))?.as_deref() == Some("block") {
         return commands::mail_archive(m.account_id, m.thread_id).await;
     }

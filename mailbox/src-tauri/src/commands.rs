@@ -44,8 +44,48 @@ pub fn settings_set(s: serde_json::Map<String, serde_json::Value>) -> Result<(),
 }
 
 #[tauri::command]
-pub fn mail_list(account_id: Option<i64>) -> Result<Vec<MessageRow>, String> {
-    db::list_threads(account_id)
+pub fn mail_list(account_id: Option<i64>, view: Option<String>) -> Result<Vec<MessageRow>, String> {
+    db::list_view(account_id, view.as_deref().unwrap_or("inbox"))
+}
+
+#[tauri::command]
+pub fn labels_list(account_id: Option<i64>) -> Result<Vec<String>, String> {
+    db::labels_list(account_id)
+}
+
+#[tauri::command]
+pub async fn mail_star(account_id: i64, thread_id: String, on: bool) -> Result<(), String> {
+    sync::set_flagged(account_id, &db::thread_uids(account_id, &thread_id)?, on).await?;
+    db::set_thread_flag(account_id, &thread_id, "flagged", on)?;
+    events::mail_changed();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn mail_pin(account_id: i64, thread_id: String, on: bool) -> Result<(), String> {
+    db::set_thread_flag(account_id, &thread_id, "pinned", on)?;
+    events::mail_changed();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn mail_label(account_id: i64, thread_id: String, label: String, add: bool) -> Result<(), String> {
+    sync::set_label(account_id, &db::thread_uids(account_id, &thread_id)?, &label, add).await?;
+    if add {
+        db::update_labels(account_id, &thread_id, &[&label], &[])?;
+    } else {
+        db::update_labels(account_id, &thread_id, &[], &[&label])?;
+    }
+    events::mail_changed();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn mail_move(account_id: i64, thread_id: String, target: sync::Target) -> Result<(), String> {
+    sync::move_to(account_id, &db::thread_uids(account_id, &thread_id)?, target).await?;
+    db::delete_thread(account_id, &thread_id)?;
+    events::mail_changed();
+    Ok(())
 }
 
 #[tauri::command]
@@ -64,7 +104,7 @@ pub async fn mail_set_seen(id: i64, seen: bool) -> Result<(), String> {
     if (m.seen != 0) == seen {
         return Ok(());
     }
-    sync::set_seen(m.account_id, &m.folder, m.uid as u32, seen).await?;
+    sync::set_seen(m.account_id, m.uid as u32, seen).await?;
     db::mark_seen(id, m.account_id, m.message_id.as_deref(), seen)?;
     events::mail_changed();
     Ok(())
@@ -93,7 +133,7 @@ pub async fn mail_search(q: String) -> Result<Vec<MessageRow>, String> {
     }
     let mut out = vec![];
     for f in sync::server_search(q.trim(), 20).await? {
-        out.extend(db::messages_by_uid(f.account_id, &f.folder, &f.uids)?);
+        out.extend(db::messages_by_uid(f.account_id, &f.uids)?);
     }
     out.sort_by(|a, b| b.date.cmp(&a.date));
     Ok(out)
