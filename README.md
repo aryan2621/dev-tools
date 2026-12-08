@@ -10,6 +10,7 @@
 | **[Relay](relay/)** | A workbench for MCP developers: connect a server, call its tools, save tests, and watch an AI use them, with your approval for every call. | [⬇ macOS](https://github.com/aryan2621/dev-tools/releases/latest/download/Relay_0.1.0_aarch64.dmg) · [Windows](https://github.com/aryan2621/dev-tools/releases/latest/download/Relay_0.1.0_x64-setup.exe) |
 | **[QueryLab](querylab/)** | A database workbench for 20 engines: connect, browse the schema, run queries in tabs, and export results to CSV or JSON. | Build from source |
 | **[Courier](courier/)** | A Postman-style API client with collections, environments, `{{variables}}`, curl and Postman import, and copy-as-code. | Build from source |
+| **[Mailbox](mailbox/)** | A private Gmail client for macOS: several accounts in one inbox, a screener for new senders, rules, scheduled sends and AI summaries. | Build from source |
 
 [All downloads](https://github.com/aryan2621/dev-tools/releases/latest) · each app's page has a
 user guide and a developer guide.
