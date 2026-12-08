@@ -90,7 +90,6 @@ export default function Reader({
     try {
       const rows = await api.thread(accountId, threadId)
       setMsgs(rows)
-      for (const m of rows) if (m.seen === 0) await api.setSeen(m.id, true)
     } catch (e) {
       onError(errorMessage(e))
     } finally {
@@ -102,6 +101,19 @@ export default function Reader({
     load()
     return api.onMailChanged(load)
   }, [load])
+
+  useEffect(() => {
+    let cancelled = false
+    api
+      .thread(accountId, threadId)
+      .then(async (rows) => {
+        for (const m of rows) if (m.seen === 0 && !cancelled) await api.setSeen(m.id, true)
+      })
+      .catch((e) => onError(errorMessage(e)))
+    return () => {
+      cancelled = true
+    }
+  }, [accountId, threadId, onError])
 
   const run = async (fn: () => Promise<void>): Promise<void> => {
     try {

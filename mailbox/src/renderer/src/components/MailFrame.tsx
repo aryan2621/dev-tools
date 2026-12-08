@@ -31,7 +31,7 @@ export default function MailFrame({ html, loadImages }: { html: string; loadImag
             if (!a) return
             ev.preventDefault()
             const url = a.href
-            if (url && OPENABLE.has(new URL(url).protocol)) openUrl(url)
+            if (url && OPENABLE.has(new URL(url).protocol)) openUrl(url).catch(() => {})
           })
           const h = f.contentDocument?.documentElement.scrollHeight
           if (h) f.style.height = `${h}px`

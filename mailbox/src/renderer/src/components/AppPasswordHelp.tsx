@@ -20,13 +20,13 @@ export default function AppPasswordHelp(): React.JSX.Element {
         <ol>
           {STEPS.map(([title, detail, url]) => (
             <li key={url}>
-              <button type="button" className="link" onClick={() => openUrl(url)}>
+              <button type="button" className="link" onClick={() => openUrl(url).catch(() => {})}>
                 {title}
               </button>
               <div>{detail}</div>
               <div className="help-url">
                 <input readOnly value={url} onFocus={(e) => e.currentTarget.select()} />
-                <button type="button" onClick={() => navigator.clipboard.writeText(url)}>
+                <button type="button" onClick={() => navigator.clipboard.writeText(url).catch(() => {})}>
                   Copy
                 </button>
               </div>

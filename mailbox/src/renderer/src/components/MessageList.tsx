@@ -5,7 +5,7 @@ import { errorMessage, userLabels } from '../lib'
 
 type Props = {
   rows: MessageRow[]
-  selectedThreadId: string | null
+  selectedKey: string | null
   showAccount: boolean
   labels: string[]
   onSelect: (row: MessageRow) => void
@@ -28,7 +28,7 @@ function formatDate(ms: number): string {
 
 export default function MessageList({
   rows,
-  selectedThreadId,
+  selectedKey,
   showAccount,
   labels,
   onSelect,
@@ -97,7 +97,7 @@ export default function MessageList({
       {rows.map((r, i) => (
         <li
           key={rowKey(r)}
-          className={`row${r.thread_id === selectedThreadId ? ' selected' : ''}${r.seen === 0 ? ' unread' : ''}${checked.has(rowKey(r)) ? ' checked' : ''}`}
+          className={`row${rowKey(r) === selectedKey ? ' selected' : ''}${r.seen === 0 ? ' unread' : ''}${checked.has(rowKey(r)) ? ' checked' : ''}`}
           onClick={(e) => click(r, i, e)}
         >
           <div className="row-top">

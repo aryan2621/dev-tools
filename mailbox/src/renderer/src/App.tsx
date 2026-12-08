@@ -10,7 +10,9 @@ import Composer from './components/Composer'
 
 type Selected = { accountId: number; threadId: string }
 type ComposerState = { initial: Draft; aiThread?: Selected }
-type Pending = { id: number; sendAt: number }
+type Pending = { id: number; sendAt: number; draft: Draft; queuedAt: number }
+
+const SCHEDULED_BAR_MS = 5000
 
 export default function App(): React.JSX.Element {
   const [accounts, setAccounts] = useState<Account[]>([])
@@ -31,19 +33,23 @@ export default function App(): React.JSX.Element {
   const [toast, setToast] = useState('')
   const [notice, setNotice] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
+  const seq = useRef(0)
 
   const fail = useCallback((e: unknown) => setToast(errorMessage(e)), [])
 
   const load = useCallback(() => {
+    const my = ++seq.current
     api.listAccounts().then(setAccounts).catch(fail)
     Promise.all([api.listThreads(filter, view), api.syncingAccounts(), api.screenerList(filter), api.labels(filter)])
       .then(([rows, syncing, unknown, names]) => {
+        if (my !== seq.current) return
         setThreads(rows)
         setScreenerCount(unknown.length)
         setLabels(names)
         setLoading(!rows.length && syncing.some((id) => filter === null || id === filter))
       })
       .catch((e) => {
+        if (my !== seq.current) return
         setLoading(false)
         fail(e)
       })
@@ -86,6 +92,7 @@ export default function App(): React.JSX.Element {
       }
       const t = e.target as HTMLElement
       if (e.metaKey || e.ctrlKey || e.altKey || t.closest('input, textarea, select, [contenteditable]')) return
+      if (t.closest('button, a') && ['Enter', 'Escape', ' ', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
       if (composer || document.querySelector('dialog[open]')) return
       const list = results ?? threads
       const i = list.findIndex((r) => r.thread_id === selected?.threadId && r.account_id === selected.accountId)
@@ -123,29 +130,38 @@ export default function App(): React.JSX.Element {
     const t = setInterval(() => {
       const n = Date.now()
       setNow(n)
-      if (n >= pending.sendAt) setPending(null)
+      if (n >= pending.sendAt || n - pending.queuedAt > SCHEDULED_BAR_MS && pending.sendAt - n > 60000) setPending(null)
     }, 1000)
     return () => clearInterval(t)
   }, [pending])
 
   const clearSearch = (): void => {
+    seq.current++
+    setSearching(false)
     setQuery('')
     setResults(null)
   }
 
   const runSearch = async (): Promise<void> => {
     if (!query.trim()) return clearSearch()
+    const my = ++seq.current
     setSearching(true)
     try {
-      setResults(await api.search(query.trim()))
+      const found = await api.search(query.trim())
+      if (my === seq.current) setResults(found)
     } catch (e) {
-      fail(e)
+      if (my === seq.current) fail(e)
     } finally {
-      setSearching(false)
+      if (my === seq.current) setSearching(false)
     }
   }
 
   const openComposer = (initial: Draft, aiThread?: Selected): void => {
+    if (composer) {
+      document.querySelector<HTMLElement>('.composer textarea')?.focus()
+      setToast('Finish or discard the open draft first')
+      return
+    }
     setComposerKey((k) => k + 1)
     setComposer({ initial, aiThread })
   }
@@ -155,12 +171,14 @@ export default function App(): React.JSX.Element {
 
   const undo = async (): Promise<void> => {
     if (!pending) return
+    const { id, draft } = pending
+    setPending(null)
     try {
-      if (!(await api.cancelSend(pending.id))) setToast('Too late, already sent')
+      if (await api.cancelSend(id)) openComposer(draft)
+      else setToast('Too late, already sent')
     } catch (e) {
       fail(e)
     }
-    setPending(null)
   }
 
   const canLoadOlder = view === 'inbox' || view === 'all' || view.startsWith('label:')
@@ -216,10 +234,11 @@ export default function App(): React.JSX.Element {
             rows={results ?? threads}
             labels={labels}
             onError={setToast}
-            selectedThreadId={selected?.threadId ?? null}
+            key={`${view}:${filter}`}
+            selectedKey={selected && `${selected.accountId}:${selected.threadId}`}
             showAccount={filter === null && accounts.length > 1}
             onSelect={(r) =>
-              r.labels.includes('\\Draft')
+              view === 'drafts'
                 ? api.draftOpen(r.id).then((d) => openComposer(d)).catch((e) => fail(e))
                 : setSelected({ accountId: r.account_id, threadId: r.thread_id })
             }
@@ -255,9 +274,10 @@ export default function App(): React.JSX.Element {
           initial={composer.initial}
           aiThread={composer.aiThread}
           onClose={() => setComposer(null)}
-          onQueued={(r) => {
-            setNow(Date.now())
-            setPending(r)
+          onQueued={(r, draft) => {
+            const n = Date.now()
+            setNow(n)
+            setPending({ ...r, draft, queuedAt: n })
           }}
           onError={setToast}
         />

@@ -36,7 +36,7 @@ export default function Composer({
   initial: Draft
   aiThread?: { accountId: number; threadId: string }
   onClose: () => void
-  onQueued: (r: { id: number; sendAt: number }) => void
+  onQueued: (r: { id: number; sendAt: number }, draft: Draft) => void
   onError: (msg: string) => void
 }) {
   const [draft, setDraft] = useState<Draft>(initial)
@@ -51,9 +51,15 @@ export default function Composer({
   const savedId = useRef<string | null>(initial.draftMessageId ?? null)
   const chain = useRef<Promise<void>>(Promise.resolve())
   const closed = useRef(false)
+  const sending = useRef(false)
+  const started = useRef(false)
+  const [busy, setBusy] = useState(false)
   const set = (patch: Partial<Draft>): void => setDraft((d) => ({ ...d, ...patch }))
 
   useEffect(() => {
+    if (started.current) return
+    started.current = true
+    if (aiThread) ai.start('reply', aiThread.accountId, aiThread.threadId)
     if (initial.draftMessageId) return
     api
       .signature(initial.accountId)
@@ -72,7 +78,7 @@ export default function Composer({
       chain.current = chain.current.then(async () => {
         if (closed.current) return
         try {
-          savedId.current = await api.draftSave({ ...draft, attachments: [], draftMessageId: undefined, remindDays: undefined }, savedId.current)
+          savedId.current = await api.draftSave({ ...draft, draftMessageId: undefined, remindDays: undefined }, savedId.current)
         } catch (e) {
           onError(errorMessage(e))
         }
@@ -123,10 +129,6 @@ export default function Composer({
   }
 
   useEffect(() => {
-    if (aiThread) ai.start('reply', aiThread.accountId, aiThread.threadId)
-  }, [])
-
-  useEffect(() => {
     if (aiThread && ai.text) set({ text: ai.text + sig.current })
   }, [aiThread, ai.text])
 
@@ -136,15 +138,22 @@ export default function Composer({
   }
 
   const send = async (at: number | null, archive = false): Promise<void> => {
+    if (sending.current) return
+    sending.current = true
+    setBusy(true)
     await settle()
+    const queued = { ...draft, draftMessageId: savedId.current ?? undefined }
     try {
-      onQueued(await api.send({ ...draft, draftMessageId: savedId.current ?? undefined }, at))
-      if (archive && draft.inReplyTo) await api.archiveReplied(draft.accountId, draft.inReplyTo)
-      onClose()
+      onQueued(await api.send(queued, at), queued)
     } catch (e) {
       closed.current = false
+      sending.current = false
+      setBusy(false)
       onError(errorMessage(e))
+      return
     }
+    onClose()
+    if (archive && draft.inReplyTo) api.archiveReplied(draft.accountId, draft.inReplyTo).catch((e) => onError(errorMessage(e)))
   }
 
   const discard = async (): Promise<void> => {
@@ -232,8 +241,14 @@ export default function Composer({
       {attachError && <div className="error">{attachError}</div>}
       {ai.error && <div className="error">{ai.error}</div>}
       <div className="composer-actions">
-        <button onClick={() => send(null)}>Send</button>
-        {draft.inReplyTo && <button onClick={() => send(null, true)}>Send &amp; Archive</button>}
+        <button disabled={busy} onClick={() => send(null)}>
+          Send
+        </button>
+        {draft.inReplyTo && (
+          <button disabled={busy} onClick={() => send(null, true)}>
+            Send &amp; Archive
+          </button>
+        )}
         <select
           value={draft.remindDays ?? 0}
           onChange={(e) => set({ remindDays: Number(e.target.value) || undefined })}
@@ -245,7 +260,7 @@ export default function Composer({
           <option value={7}>Remind in 1 week</option>
         </select>
         <input type="datetime-local" value={later} onChange={(e) => setLater(e.target.value)} />
-        <button disabled={!(laterAt > Date.now())} onClick={() => send(laterAt)}>
+        <button disabled={busy || !(laterAt > Date.now())} onClick={() => send(laterAt)}>
           Send later
         </button>
         <button onClick={discard}>Discard</button>

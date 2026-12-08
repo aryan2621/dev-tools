@@ -73,20 +73,19 @@ export default function SettingsDialog({ settings, onEdit, onSave, onError }: Pr
   const [apiKey, setApiKey] = useState('')
   const [sigs, setSigs] = useState<{ account: Account; text: string }[]>([])
 
-  useEffect(() => {
+  const refresh = useCallback(() => {
     api
       .listAccounts()
       .then((accs) => Promise.all(accs.map(async (account) => ({ account, text: await api.signature(account.id) }))))
       .then(setSigs)
       .catch((e) => onError(errorMessage(e)))
-  }, [onError])
-
-  useEffect(() => {
     api.backgroundSender().then(setBgSender).catch((e) => onError(errorMessage(e)))
     api.appExePath().then(setExe).catch((e) => onError(errorMessage(e)))
     api.mcpRegistered().then(setMcp).catch((e) => onError(errorMessage(e)))
     api.labels(null).then(setLabels).catch((e) => onError(errorMessage(e)))
   }, [onError])
+
+  useEffect(refresh, [refresh])
 
   const cloudProvider = settings.aiProvider !== 'ollama'
 
@@ -163,7 +162,10 @@ export default function SettingsDialog({ settings, onEdit, onSave, onError }: Pr
 
   return (
     <>
-      <button className="settings-open" onClick={() => ref.current?.showModal()}>
+      <button className="settings-open" onClick={() => {
+          refresh()
+          ref.current?.showModal()
+        }}>
         Settings
       </button>
       <dialog ref={ref} className="settings-dialog" onClick={(e) => e.target === ref.current && ref.current.close()}>

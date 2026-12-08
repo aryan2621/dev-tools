@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import type { AiKind } from '../../shared/mail'
 import { api } from './api'
 
@@ -21,9 +21,11 @@ export function useAiStream(): {
   const [text, setText] = useState('')
   const [running, setRunning] = useState(false)
   const [error, setError] = useState('')
+  const latest = useRef('')
 
   const start = useCallback(async (kind: AiKind, accountId: number, threadId: string) => {
     const reqId = crypto.randomUUID()
+    latest.current = reqId
     setText('')
     setError('')
     setRunning(true)
@@ -36,7 +38,7 @@ export function useAiStream(): {
       setError(errorMessage(e))
     } finally {
       off()
-      setRunning(false)
+      if (latest.current === reqId) setRunning(false)
     }
   }, [])
 
