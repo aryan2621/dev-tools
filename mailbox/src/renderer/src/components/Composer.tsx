@@ -220,6 +220,16 @@ export default function Composer({
           </>
         )}
         <button onClick={() => fileInput.current?.click()}>Attach</button>
+        <select
+          value={draft.remindDays ?? 0}
+          onChange={(e) => set({ remindDays: Number(e.target.value) || undefined })}
+          aria-label="Remind me if no reply"
+        >
+          <option value={0}>No reminder</option>
+          <option value={1}>Remind in 1 day</option>
+          <option value={3}>Remind in 3 days</option>
+          <option value={7}>Remind in 1 week</option>
+        </select>
         <input
           ref={fileInput}
           type="file"
@@ -253,16 +263,6 @@ export default function Composer({
             Send &amp; Archive
           </button>
         )}
-        <select
-          value={draft.remindDays ?? 0}
-          onChange={(e) => set({ remindDays: Number(e.target.value) || undefined })}
-          aria-label="Remind me if no reply"
-        >
-          <option value={0}>No reminder</option>
-          <option value={1}>Remind in 1 day</option>
-          <option value={3}>Remind in 3 days</option>
-          <option value={7}>Remind in 1 week</option>
-        </select>
         <input type="datetime-local" aria-label="Send later at" value={later} onChange={(e) => setLater(e.target.value)} />
         <button disabled={busy || !(laterAt > Date.now())} onClick={() => send(laterAt)}>
           Send later

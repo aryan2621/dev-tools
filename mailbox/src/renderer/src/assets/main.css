@@ -47,6 +47,12 @@ body {
 }
 
 button,
+input:not([type='checkbox'], [type='radio']),
+select {
+  min-height: 28px;
+}
+
+button,
 input,
 select,
 textarea {

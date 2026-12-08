@@ -294,7 +294,7 @@ export default function Reader({
           <div className="msg-head">
             <div className="msg-who">
               <b>{m.from_addr}</b>
-              <span>to {m.to_addr}</span>
+              {m.to_addr && <span>to {m.to_addr}</span>}
             </div>
             <time dateTime={new Date(m.date).toISOString()}>{new Date(m.date).toLocaleString()}</time>
           </div>
