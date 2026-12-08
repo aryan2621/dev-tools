@@ -206,7 +206,7 @@ const REMINDER_DUE: &str = "m.remind_at IS NOT NULL AND m.remind_at <= :now AND 
 
 fn view_filter(view: &str) -> String {
     let not_draft = format!("NOT {}", has_label("m", DRAFT));
-    match view {
+    let filter = match view {
         "inbox" | "screener" => format!(
             "(({} AND (m.snoozed_until IS NULL OR m.snoozed_until <= :now)) OR ({REMINDER_DUE}))",
             has_label("m", INBOX)
@@ -221,7 +221,8 @@ fn view_filter(view: &str) -> String {
             Some(l) => has_label("m", l),
             None => "0".to_string(),
         },
-    }
+    };
+    format!("({filter}) AND :now IS NOT NULL")
 }
 
 pub fn list_view(account_id: Option<i64>, view: &str) -> Result<Vec<MessageRow>, String> {
@@ -578,6 +579,9 @@ mod tests {
             .unwrap()
         };
         assert_eq!(count("inbox"), 1);
+        for v in ["inbox", "sent", "drafts", "starred", "pinned", "snoozed", "all", "label:Work"] {
+            assert!(view_filter(v).contains(":now"), "{v}");
+        }
         assert_eq!(count("sent"), 1);
         assert_eq!(count("label:Work"), 2);
         assert_eq!(count("all"), 2);
