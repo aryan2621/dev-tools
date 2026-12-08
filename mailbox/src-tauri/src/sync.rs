@@ -60,10 +60,10 @@ fn err(e: impl ToString) -> String {
 }
 
 fn creds(account_id: i64) -> R<(String, String)> {
-    accounts()
-        .get(&account_id)
-        .map(|a| (a.email.clone(), a.pass.clone()))
-        .ok_or_else(|| "Account is offline, try again in a moment".to_string())
+    if let Some(a) = accounts().get(&account_id) {
+        return Ok((a.email.clone(), a.pass.clone()));
+    }
+    crate::accounts::get(account_id).map(|(a, pass)| (a.email, pass))
 }
 
 fn now_ms() -> u64 {

@@ -32,7 +32,17 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < SCHEMA_VERSION {
         conn.execute_batch("DROP TABLE IF EXISTS messages_fts; DROP TABLE IF EXISTS messages; DROP TABLE IF EXISTS folders; DROP TABLE IF EXISTS labels;")?;
     }
+    let restrictive_rules = conn
+        .query_row("SELECT sql FROM sqlite_master WHERE name = 'rules'", [], |r| r.get::<_, String>(0))
+        .optional()?
+        .is_some_and(|sql| sql.contains("CHECK"));
+    if restrictive_rules {
+        conn.execute_batch("ALTER TABLE rules RENAME TO rules_old;")?;
+    }
     conn.execute_batch(include_str!("schema.sql"))?;
+    if restrictive_rules {
+        conn.execute_batch("INSERT INTO rules SELECT id, field, contains, action FROM rules_old; DROP TABLE rules_old;")?;
+    }
     conn.execute(
         "INSERT OR REPLACE INTO settings (key, value) VALUES ('schemaVersion', ?)",
         [SCHEMA_VERSION.to_string()],
@@ -93,6 +103,8 @@ pub struct Settings {
     pub ollama_model: String,
     pub screener: String,
     pub download_all: String,
+    pub ai_provider: String,
+    pub ai_model: String,
 }
 
 impl MessageRow {
@@ -162,12 +174,14 @@ pub fn get_settings() -> Result<Settings, String> {
         ollama_model: value("ollamaModel", "llama3.1:8b")?,
         screener: value("screener", "0")?,
         download_all: value("downloadAll", "1")?,
+        ai_provider: value("aiProvider", "ollama")?,
+        ai_model: value("aiModel", "")?,
     })
 }
 
 pub fn set_settings(s: serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
     let c = conn();
-    for (k, v) in s.iter().filter(|(k, _)| matches!(k.as_str(), "undoSeconds" | "ollamaModel" | "screener" | "downloadAll")) {
+    for (k, v) in s.iter().filter(|(k, _)| matches!(k.as_str(), "undoSeconds" | "ollamaModel" | "screener" | "downloadAll" | "aiProvider" | "aiModel")) {
         let v = v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
         c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v)).map_err(|e| e.to_string())?;
     }
@@ -505,5 +519,58 @@ mod tests {
         assert_eq!(count("label:Work"), 2);
         assert_eq!(count("all"), 2);
         assert_eq!(count("drafts"), 1);
+    }
+}
+
+#[cfg(test)]
+pub fn blank_message() -> MessageRow {
+    MessageRow {
+        id: 0,
+        account_id: 0,
+        account_email: String::new(),
+        uid: 0,
+        thread_id: String::new(),
+        message_id: None,
+        refs: None,
+        subject: String::new(),
+        from_addr: String::new(),
+        to_addr: String::new(),
+        date: 0,
+        snippet: String::new(),
+        seen: 0,
+        flagged: 0,
+        pinned: 0,
+        labels: vec![],
+        remind_at: None,
+        attachments: vec![],
+        snoozed_until: None,
+        from_email: None,
+        has_attach: 0,
+        unsub: None,
+        unsub_post: 0,
+        ics: None,
+        text: None,
+        html: None,
+        cnt: None,
+    }
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    #[test]
+    fn migrate_relaxes_restrictive_rules_table_keeping_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE rules (id INTEGER PRIMARY KEY, field TEXT NOT NULL CHECK (field IN ('from', 'subject')), contains TEXT NOT NULL, action TEXT NOT NULL CHECK (action IN ('archive', 'read')));
+             INSERT INTO rules (field, contains, action) VALUES ('from', 'news', 'archive');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        conn.execute("INSERT INTO rules (field, contains, action) VALUES ('has_attachment', '', 'label:x')", []).unwrap();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM rules", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
+        migrate(&conn).unwrap();
     }
 }

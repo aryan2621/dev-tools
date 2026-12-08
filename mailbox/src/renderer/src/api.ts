@@ -52,9 +52,12 @@ export const api = {
   inviteParse: (id: number) => invoke<Invite>('invite_parse', { id }),
   inviteRespond: (id: number, accept: boolean) => invoke<number>('invite_respond', { id, accept }),
   rulesList: () => invoke<Rule[]>('rules_list'),
-  rulesAdd: (field: Rule['field'], contains: string, action: Rule['action']) =>
+  rulesAdd: (field: Rule['field'], contains: string, action: string) =>
     invoke<void>('rules_add', { field, contains, action }),
   rulesDelete: (id: number) => invoke<void>('rules_delete', { id }),
+  rulesRunAll: () => invoke<number>('rules_run_all'),
+  aiKeySet: (provider: string, key: string) => invoke<void>('ai_key_set', { provider, key }),
+  aiKeyStatus: (provider: string) => invoke<boolean>('ai_key_status', { provider }),
   senderDecide: (email: string, decision: 'allow' | 'block') =>
     invoke<void>('sender_decide', { email, decision }),
   screenerList: (accountId: number | null) => invoke<MessageRow[]>('screener_list', { accountId }),

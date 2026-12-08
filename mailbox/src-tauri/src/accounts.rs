@@ -20,7 +20,7 @@ pub fn list() -> Result<Vec<Account>, String> {
     rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
 }
 
-fn entry(email: &str) -> Result<Entry, String> {
+pub fn entry(email: &str) -> Result<Entry, String> {
     Entry::new(SERVICE, email).map_err(|e| e.to_string())
 }
 
