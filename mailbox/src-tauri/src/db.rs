@@ -195,7 +195,7 @@ fn known() -> String {
         "COALESCE(t.from_email IN (SELECT email FROM senders WHERE decision = 'allow')
   OR t.from_email = LOWER(t.account_email)
   OR EXISTS (SELECT 1 FROM messages s WHERE s.account_id = t.account_id AND {}
-    AND INSTR(LOWER(s.to_addr), t.from_email) > 0), 0)",
+    AND INSTR(',' || REPLACE(REPLACE(REPLACE(LOWER(s.to_addr), ' ', ','), '<', ','), '>', ',') || ',', ',' || t.from_email || ',') > 0), 0)",
         has_label("s", SENT)
     )
 }
@@ -215,20 +215,20 @@ fn view_filter(view: &str) -> String {
         "drafts" => has_label("m", DRAFT),
         "starred" => format!("m.flagged = 1 AND {not_draft}"),
         "pinned" => format!("m.pinned = 1 AND {not_draft}"),
-        "snoozed" => "m.snoozed_until > :now".to_string(),
+        "snoozed" => format!("m.snoozed_until > :now AND {not_draft}"),
         "all" => not_draft,
         v => match v.strip_prefix("label:") {
-            Some(l) => has_label("m", l),
+            Some(l) => format!("{} AND {not_draft}", has_label("m", l)),
             None => "0".to_string(),
         },
     };
     format!("({filter}) AND :now IS NOT NULL")
 }
 
-pub fn list_view(account_id: Option<i64>, view: &str) -> Result<Vec<MessageRow>, String> {
+fn screen_clauses(view: &str) -> Result<Option<String>, String> {
     let screen = match view {
         "inbox" if get_settings()?.screener == "1" => format!("AND {}", known()),
-        "screener" if get_settings()?.screener != "1" => return Ok(vec![]),
+        "screener" if get_settings()?.screener != "1" => return Ok(None),
         "screener" => format!("AND NOT {}", known()),
         _ => String::new(),
     };
@@ -237,6 +237,11 @@ pub fn list_view(account_id: Option<i64>, view: &str) -> Result<Vec<MessageRow>,
     } else {
         ""
     };
+    Ok(Some(format!("{blocked} {screen}")))
+}
+
+pub fn list_view(account_id: Option<i64>, view: &str) -> Result<Vec<MessageRow>, String> {
+    let Some(screen) = screen_clauses(view)? else { return Ok(vec![]) };
     query(
         &format!(
             "WITH hit AS (SELECT DISTINCT m.account_id, m.thread_id FROM messages m
@@ -248,7 +253,7 @@ pub fn list_view(account_id: Option<i64>, view: &str) -> Result<Vec<MessageRow>,
           MAX(m.pinned) OVER (PARTITION BY m.account_id, m.thread_id) AS tpin
         FROM messages m JOIN accounts a ON a.id = m.account_id
         JOIN hit h ON h.account_id = m.account_id AND h.thread_id = m.thread_id) t
-      WHERE rn = 1 {blocked} {screen}
+      WHERE rn = 1 {screen}
       ORDER BY tpin DESC, MAX(date, IFNULL(snoozed_until, 0)) DESC LIMIT 2000",
             filter = view_filter(view)
         ),
@@ -257,10 +262,14 @@ pub fn list_view(account_id: Option<i64>, view: &str) -> Result<Vec<MessageRow>,
 }
 
 pub fn unread_in_view(account_id: Option<i64>, view: &str) -> Result<Vec<(i64, u32)>, String> {
+    let Some(screen) = screen_clauses(view)? else { return Ok(vec![]) };
     let c = conn();
     let mut stmt = c
         .prepare(&format!(
-            "SELECT m.account_id, m.uid FROM messages m WHERE m.seen = 0 AND {} AND (:acc IS NULL OR m.account_id = :acc)",
+            "SELECT t.account_id, t.uid FROM (
+               SELECT m.account_id, m.uid, m.from_email, a.email AS account_email FROM messages m JOIN accounts a ON a.id = m.account_id
+               WHERE m.seen = 0 AND {} AND (:acc IS NULL OR m.account_id = :acc)) t
+             WHERE 1 {screen}",
             view_filter(view)
         ))
         .map_err(|e| e.to_string())?;
@@ -421,13 +430,12 @@ pub fn messages_by_uid(account_id: i64, uids: &[u32]) -> Result<Vec<MessageRow>,
     Ok(out)
 }
 
+fn get_message_sql() -> String {
+    format!("SELECT {LIST_COLS}, m.ics, m.text FROM messages m JOIN accounts a ON a.id = m.account_id WHERE m.id = ?")
+}
+
 pub fn get_message(id: i64) -> Result<Option<MessageRow>, String> {
-    Ok(query(
-        &format!("SELECT {LIST_COLS}, m.ics FROM messages m JOIN accounts a ON a.id = m.account_id WHERE m.id = ?"),
-        [id],
-    )?
-    .into_iter()
-    .next())
+    Ok(query(&get_message_sql(), [id])?.into_iter().next())
 }
 
 pub fn mark_seen(id: i64, account_id: i64, message_id: Option<&str>, seen: bool) -> Result<(), String> {
@@ -586,6 +594,60 @@ mod tests {
         assert_eq!(count("label:Work"), 2);
         assert_eq!(count("all"), 2);
         assert_eq!(count("drafts"), 1);
+    }
+
+    #[test]
+    fn snoozed_and_label_views_exclude_drafts() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        c.execute_batch(
+            r#"INSERT INTO accounts (id, email) VALUES (1, 'me@x.com');
+             INSERT INTO messages (account_id, uid, thread_id, date, labels, snoozed_until) VALUES
+               (1, 1, 'a', 1, '["Work"]', 500), (1, 2, 'b', 2, '["Work","\\Draft"]', 500);"#,
+        )
+        .unwrap();
+        for v in ["snoozed", "label:Work"] {
+            let n: i64 = c
+                .query_row(&format!("SELECT COUNT(*) FROM messages m WHERE {}", view_filter(v).replace(":now", "0")), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 1, "{v}");
+        }
+    }
+
+    #[test]
+    fn known_matches_whole_addresses_only() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        c.execute_batch(
+            r#"INSERT INTO accounts (id, email) VALUES (1, 'me@x.com');
+             INSERT INTO messages (account_id, uid, thread_id, labels, to_addr) VALUES
+               (1, 1, 'a', '["\\Sent"]', 'Jim Bob <jimbob@x.com>, Amy <amy@x.com>');"#,
+        )
+        .unwrap();
+        let is_known = |email: &str| {
+            c.query_row(
+                &format!("SELECT {} FROM (SELECT 1 AS account_id, ?1 AS from_email, 'me@x.com' AS account_email) t", known()),
+                [email],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(is_known("jimbob@x.com"), 1);
+        assert_eq!(is_known("amy@x.com"), 1);
+        assert_eq!(is_known("bob@x.com"), 0);
+    }
+
+    #[test]
+    fn get_message_selects_text() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        c.execute_batch(
+            "INSERT INTO accounts (id, email) VALUES (1, 'me@x.com');
+             INSERT INTO messages (id, account_id, uid, thread_id, text) VALUES (7, 1, 1, 'a', 'invoice body');",
+        )
+        .unwrap();
+        let row = c.query_row(&get_message_sql(), [7], MessageRow::from_row).unwrap();
+        assert_eq!(row.text.as_deref(), Some("invoice body"));
     }
 
     #[test]

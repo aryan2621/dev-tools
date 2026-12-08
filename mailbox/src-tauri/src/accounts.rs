@@ -55,9 +55,10 @@ pub fn remove(id: i64) -> Result<(), String> {
     {
         let mut c = db::conn();
         let tx = c.transaction().map_err(|e| e.to_string())?;
-        for t in ["messages", "folders", "outbox"] {
+        for t in ["messages", "folders", "outbox", "labels", "reminders"] {
             tx.execute(&format!("DELETE FROM {t} WHERE account_id = ?"), [id]).map_err(|e| e.to_string())?;
         }
+        tx.execute("DELETE FROM settings WHERE key IN ('signature:' || ?1, 'backfill:' || ?1)", [id]).map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM accounts WHERE id = ?", [id]).map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
     }
