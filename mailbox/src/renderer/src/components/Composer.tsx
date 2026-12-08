@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Account, Attachment, Draft, Template } from '../../../shared/mail'
 import { api } from '../api'
 import { errorMessage, useAiStream } from '../lib'
-import Icon from './Icon'
+import Icon, { IconButton } from './Icon'
 
 const AUTOSAVE_MS = 2000
 const MAX_ATTACH_BYTES = 25 * 1024 * 1024
@@ -219,7 +219,7 @@ export default function Composer({
             <button onClick={() => setTplName(null)}>Cancel</button>
           </>
         )}
-        <button onClick={() => fileInput.current?.click()}>Attach</button>
+        <IconButton name="clip" label="Attach files" onClick={() => fileInput.current?.click()} />
         <select
           value={draft.remindDays ?? 0}
           onChange={(e) => set({ remindDays: Number(e.target.value) || undefined })}
@@ -267,9 +267,7 @@ export default function Composer({
         <button disabled={busy || !(laterAt > Date.now())} onClick={() => send(laterAt)}>
           Send later
         </button>
-        <button className="danger push-end" onClick={discard}>
-          Discard
-        </button>
+        <IconButton name="trash" label="Discard draft" className="danger push-end" onClick={discard} />
       </div>
     </section>
   )

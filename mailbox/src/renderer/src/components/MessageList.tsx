@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { MessageRow } from '../../../shared/mail'
 import { api } from '../api'
 import { errorMessage, userLabels } from '../lib'
-import Icon from './Icon'
+import Icon, { IconButton } from './Icon'
 
 type Props = {
   rows: MessageRow[]
@@ -77,10 +77,10 @@ export default function MessageList({
       {checked.size > 1 && (
         <li className="bulk-bar" role="toolbar" aria-label="Selected conversations">
           <b>{checked.size} selected</b>
-          <button onClick={() => bulk((r) => api.archive(r.account_id, r.thread_id))}>Archive</button>
-          <button onClick={() => bulk((r) => api.setSeen(r.id, true))}>Mark read</button>
-          <button onClick={() => bulk((r) => api.setSeen(r.id, false))}>Mark unread</button>
-          <button onClick={() => bulk((r) => api.star(r.account_id, r.thread_id, true))}>Star</button>
+          <IconButton name="archive" label="Archive" onClick={() => bulk((r) => api.archive(r.account_id, r.thread_id))} />
+          <IconButton name="mailOpen" label="Mark read" onClick={() => bulk((r) => api.setSeen(r.id, true))} />
+          <IconButton name="mail" label="Mark unread" onClick={() => bulk((r) => api.setSeen(r.id, false))} />
+          <IconButton name="star" label="Star" onClick={() => bulk((r) => api.star(r.account_id, r.thread_id, true))} />
           <select
             aria-label="Add label"
             value=""
@@ -93,9 +93,7 @@ export default function MessageList({
               <option key={l}>{l}</option>
             ))}
           </select>
-          <button className="danger" onClick={() => bulk((r) => api.move(r.account_id, r.thread_id, 'trash'))}>
-            Trash
-          </button>
+          <IconButton name="trash" label="Move to Trash" className="danger" onClick={() => bulk((r) => api.move(r.account_id, r.thread_id, 'trash'))} />
           <button className="link" onClick={() => setChecked(new Set())}>
             Clear
           </button>

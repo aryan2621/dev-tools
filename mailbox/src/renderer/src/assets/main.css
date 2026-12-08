@@ -156,6 +156,19 @@ button.primary:hover:not(:disabled) {
   filter: brightness(1.1);
 }
 
+button.icon-btn {
+  padding: 5px 8px;
+}
+
+button.icon-btn .icon-svg {
+  width: 15px;
+  height: 15px;
+}
+
+button.icon-btn[aria-pressed='true'] {
+  color: var(--star);
+}
+
 button.icon {
   border: 0;
   background: none;

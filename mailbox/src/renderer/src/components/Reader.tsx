@@ -4,7 +4,7 @@ import { replyHeaders, replySubject, type Draft, type Invite, type MessageRow } 
 import { api } from '../api'
 import { REPLY_EVENT, errorMessage, useAiStream, userLabels } from '../lib'
 import MailFrame from './MailFrame'
-import Icon from './Icon'
+import Icon, { IconButton } from './Icon'
 
 function formatSize(n: number): string {
   if (n < 1024) return `${n} B`
@@ -186,19 +186,27 @@ export default function Reader({
               Reply
             </button>
             {inInbox ? (
-              <button onClick={() => run(() => api.archive(accountId, threadId))}>Archive</button>
+              <IconButton name="archive" label="Archive" onClick={() => run(() => api.archive(accountId, threadId))} />
             ) : (
               <button onClick={() => act(() => api.label(accountId, threadId, '\\Inbox', true))}>Move to Inbox</button>
             )}
           </div>
           <div className="tb-group">
-            <button aria-pressed={starred} onClick={() => act(() => api.star(accountId, threadId, !starred))}>
-              <Icon name="star" filled={starred} /> {starred ? 'Starred' : 'Star'}
-            </button>
-            <button aria-pressed={pinned} onClick={() => act(() => api.pin(accountId, threadId, !pinned))}>
-              <Icon name="pin" filled={pinned} /> {pinned ? 'Pinned' : 'Pin'}
-            </button>
-            <button onClick={() => run(() => api.setSeen(msgs[msgs.length - 1].id, false))}>Mark unread</button>
+            <IconButton
+              name="star"
+              label={starred ? 'Unstar' : 'Star'}
+              filled={starred}
+              pressed={starred}
+              onClick={() => act(() => api.star(accountId, threadId, !starred))}
+            />
+            <IconButton
+              name="pin"
+              label={pinned ? 'Unpin' : 'Pin'}
+              filled={pinned}
+              pressed={pinned}
+              onClick={() => act(() => api.pin(accountId, threadId, !pinned))}
+            />
+            <IconButton name="mail" label="Mark unread" onClick={() => run(() => api.setSeen(msgs[msgs.length - 1].id, false))} />
             <select aria-label="Add label" value="" onChange={(e) => act(() => api.label(accountId, threadId, e.target.value, true))}>
               <option value="" disabled>
                 Label
@@ -227,12 +235,8 @@ export default function Reader({
             <button onClick={() => reply(true)}>Draft reply with AI</button>
           </div>
           <div className="tb-group tb-end">
-            <button className="danger" onClick={() => run(() => api.move(accountId, threadId, 'trash'))}>
-              Trash
-            </button>
-            <button className="danger" onClick={() => run(() => api.move(accountId, threadId, 'spam'))}>
-              Spam
-            </button>
+            <IconButton name="trash" label="Move to Trash" className="danger" onClick={() => run(() => api.move(accountId, threadId, 'trash'))} />
+            <IconButton name="spam" label="Report spam" className="danger" onClick={() => run(() => api.move(accountId, threadId, 'spam'))} />
           </div>
         </div>
         <h2>{msgs[0]?.subject || '(no subject)'}</h2>
