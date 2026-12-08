@@ -69,6 +69,7 @@ pub async fn run(id: i64) -> Result<Value, String> {
             references: None,
             attachments: vec![],
             calendar: None,
+            ..Default::default()
         };
         outbox::queue_send(&draft, db::now_ms())?;
         return Ok(json!("done"));

@@ -105,6 +105,7 @@ pub struct Settings {
     pub download_all: String,
     pub ai_provider: String,
     pub ai_model: String,
+    pub notify: String,
 }
 
 impl MessageRow {
@@ -176,12 +177,13 @@ pub fn get_settings() -> Result<Settings, String> {
         download_all: value("downloadAll", "1")?,
         ai_provider: value("aiProvider", "ollama")?,
         ai_model: value("aiModel", "")?,
+        notify: value("notify", "1")?,
     })
 }
 
 pub fn set_settings(s: serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
     let c = conn();
-    for (k, v) in s.iter().filter(|(k, _)| matches!(k.as_str(), "undoSeconds" | "ollamaModel" | "screener" | "downloadAll" | "aiProvider" | "aiModel")) {
+    for (k, v) in s.iter().filter(|(k, _)| matches!(k.as_str(), "undoSeconds" | "ollamaModel" | "screener" | "downloadAll" | "aiProvider" | "aiModel" | "notify")) {
         let v = v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
         c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v)).map_err(|e| e.to_string())?;
     }
@@ -198,10 +200,17 @@ fn known() -> String {
     )
 }
 
+const REMINDER_DUE: &str = "m.remind_at IS NOT NULL AND m.remind_at <= :now AND NOT EXISTS (
+  SELECT 1 FROM messages n WHERE n.account_id = m.account_id AND n.thread_id = m.thread_id AND n.date > m.date
+    AND COALESCE(n.from_email, '') <> LOWER((SELECT email FROM accounts WHERE id = m.account_id)))";
+
 fn view_filter(view: &str) -> String {
     let not_draft = format!("NOT {}", has_label("m", DRAFT));
     match view {
-        "inbox" | "screener" => format!("{} AND (m.snoozed_until IS NULL OR m.snoozed_until <= :now)", has_label("m", INBOX)),
+        "inbox" | "screener" => format!(
+            "(({} AND (m.snoozed_until IS NULL OR m.snoozed_until <= :now)) OR ({REMINDER_DUE}))",
+            has_label("m", INBOX)
+        ),
         "sent" => has_label("m", SENT),
         "drafts" => has_label("m", DRAFT),
         "starred" => format!("m.flagged = 1 AND {not_draft}"),
@@ -440,7 +449,61 @@ pub fn inbox_uids(account_id: i64, thread_id: &str) -> Result<Vec<u32>, String> 
 }
 
 pub fn mark_archived(account_id: i64, thread_id: &str) -> Result<(), String> {
+    conn()
+        .execute("UPDATE messages SET remind_at = NULL WHERE account_id = ? AND thread_id = ?", (account_id, thread_id))
+        .map_err(|e| e.to_string())?;
     update_labels(account_id, thread_id, &[], &[INBOX])
+}
+
+pub fn add_reminder(account_id: i64, message_id: &str, remind_at: i64) {
+    conn()
+        .execute("INSERT OR REPLACE INTO reminders (account_id, message_id, remind_at) VALUES (?, ?, ?)", (account_id, message_id, remind_at))
+        .ok();
+}
+
+pub fn sync_reminders() {
+    let c = conn();
+    c.execute_batch(
+        "UPDATE messages SET remind_at = (SELECT r.remind_at FROM reminders r WHERE r.account_id = messages.account_id AND r.message_id = messages.message_id)
+           WHERE EXISTS (SELECT 1 FROM reminders r WHERE r.account_id = messages.account_id AND r.message_id = messages.message_id);
+         DELETE FROM reminders WHERE EXISTS (SELECT 1 FROM messages m WHERE m.account_id = reminders.account_id AND m.message_id = reminders.message_id);
+         UPDATE messages SET remind_at = NULL WHERE remind_at IS NOT NULL AND EXISTS (
+           SELECT 1 FROM messages n WHERE n.account_id = messages.account_id AND n.thread_id = messages.thread_id AND n.date > messages.date
+             AND COALESCE(n.from_email, '') <> LOWER((SELECT email FROM accounts WHERE id = messages.account_id)));",
+    )
+    .ok();
+}
+
+pub fn thread_of(account_id: i64, message_id: &str) -> Result<String, String> {
+    conn()
+        .query_row("SELECT thread_id FROM messages WHERE account_id = ? AND message_id = ? LIMIT 1", (account_id, message_id), |r| r.get(0))
+        .map_err(|e| e.to_string())
+}
+
+pub fn get_setting(key: &str) -> String {
+    conn().query_row("SELECT value FROM settings WHERE key = ?", [key], |r| r.get(0)).unwrap_or_default()
+}
+
+pub fn set_setting(key: &str, value: &str) -> Result<(), String> {
+    conn().execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value)).map(drop).map_err(|e| e.to_string())
+}
+
+pub fn image_sender_allowed(email: &str) -> bool {
+    conn().query_row("SELECT 1 FROM image_senders WHERE email = ?", [email.to_lowercase()], |_| Ok(())).is_ok()
+}
+
+pub fn image_sender_allow(email: &str) -> Result<(), String> {
+    conn().execute("INSERT OR IGNORE INTO image_senders (email) VALUES (?)", [email.to_lowercase()]).map(drop).map_err(|e| e.to_string())
+}
+
+pub fn unread_inbox_threads() -> i64 {
+    conn()
+        .query_row(
+            &format!("SELECT COUNT(DISTINCT account_id || thread_id) FROM messages m WHERE seen = 0 AND {}", has_label("m", INBOX)),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0)
 }
 
 pub fn snooze(account_id: i64, thread_id: &str, until: Option<i64>) -> Result<(), String> {
@@ -519,6 +582,37 @@ mod tests {
         assert_eq!(count("label:Work"), 2);
         assert_eq!(count("all"), 2);
         assert_eq!(count("drafts"), 1);
+    }
+
+    #[test]
+    fn inbox_includes_due_reminder_until_reply() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        c.execute_batch(
+            r#"INSERT INTO accounts (id, email) VALUES (1, 'me@x.com');
+             INSERT INTO messages (account_id, uid, thread_id, date, labels, from_email, remind_at) VALUES
+               (1, 1, 'a', 10, '["\\Sent"]', 'me@x.com', 50),
+               (1, 2, 'b', 10, '["\\Sent"]', 'me@x.com', 500),
+               (1, 3, 'c', 10, '["\\Sent"]', 'me@x.com', 50),
+               (1, 4, 'c', 20, '["\\Inbox"]', 'you@x.com', NULL);"#,
+        )
+        .unwrap();
+        let n: i64 = c
+            .query_row(
+                &format!("SELECT COUNT(DISTINCT thread_id) FROM messages m WHERE thread_id <> 'c' AND {}", view_filter("inbox").replace(":now", "100")),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1);
+        let c_threads: i64 = c
+            .query_row(
+                &format!("SELECT COUNT(*) FROM messages m WHERE thread_id = 'c' AND {REMINDER_DUE}").replace(":now", "100"),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(c_threads, 0);
     }
 }
 

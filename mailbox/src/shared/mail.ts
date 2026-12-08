@@ -46,12 +46,14 @@ export type Draft = {
   references?: string
   attachments?: Attachment[]
   calendar?: string
+  draftMessageId?: string
+  remindDays?: number
 }
 
 export type Attachment = { name: string; mime: string; dataB64: string }
 export type Template = { id: number; name: string; subject: string; text: string }
 
-export type Settings = { undoSeconds: string; ollamaModel: string; screener: string; downloadAll: string; aiProvider: string; aiModel: string }
+export type Settings = { undoSeconds: string; ollamaModel: string; screener: string; downloadAll: string; aiProvider: string; aiModel: string; notify: string }
 export type PendingSend = {
   id: number
   accountId: number

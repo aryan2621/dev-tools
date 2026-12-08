@@ -217,6 +217,7 @@ pub fn invite_respond(id: i64, accept: bool) -> Result<i64, String> {
         references: None,
         attachments: vec![],
         calendar: Some(ics::reply(&inv, &acc.email, accept, db::now_ms())),
+        ..Default::default()
     };
     outbox::queue_send(&draft, db::now_ms())
 }
@@ -290,6 +291,51 @@ pub async fn sender_decide(email: String, decision: String) -> Result<(), String
 #[tauri::command]
 pub fn screener_list(account_id: Option<i64>) -> Result<Vec<MessageRow>, String> {
     db::screener_threads(account_id)
+}
+
+#[tauri::command]
+pub async fn draft_save(draft: Draft, replaces: Option<String>) -> Result<String, String> {
+    let (from, _, _) = outbox::from_mailbox(draft.account_id)?;
+    let id = outbox::new_message_id();
+    let raw = outbox::build_message(&draft, from, &id, true)?.formatted();
+    sync::save_draft(draft.account_id, raw, replaces.as_deref()).await?;
+    Ok(id)
+}
+
+#[tauri::command]
+pub async fn draft_delete(account_id: i64, message_id: String) -> Result<(), String> {
+    sync::delete_draft(account_id, &message_id).await
+}
+
+#[tauri::command]
+pub async fn draft_open(id: i64) -> Result<Draft, String> {
+    let m = db::get_message(id)?.ok_or("Draft not found")?;
+    sync::open_draft(m.account_id, m.uid as u32).await
+}
+
+#[tauri::command]
+pub async fn mail_archive_replied(account_id: i64, in_reply_to: String) -> Result<(), String> {
+    mail_archive(account_id, db::thread_of(account_id, &in_reply_to)?).await
+}
+
+#[tauri::command]
+pub fn signature_get(account_id: i64) -> String {
+    db::get_setting(&format!("signature:{account_id}"))
+}
+
+#[tauri::command]
+pub fn signature_set(account_id: i64, text: String) -> Result<(), String> {
+    db::set_setting(&format!("signature:{account_id}"), &text)
+}
+
+#[tauri::command]
+pub fn image_sender_allowed(email: String) -> bool {
+    db::image_sender_allowed(&email)
+}
+
+#[tauri::command]
+pub fn image_sender_allow(email: String) -> Result<(), String> {
+    db::image_sender_allow(&email)
 }
 
 #[tauri::command]

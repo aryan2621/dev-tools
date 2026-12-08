@@ -197,6 +197,7 @@ impl Mailbox {
             in_reply_to: p.in_reply_to,
             attachments: vec![],
             calendar: None,
+            ..Default::default()
         };
         let id = outbox::queue_send(&draft, db::now_ms() + SEND_DELAY_MS)?;
         Ok(json!({

@@ -6,6 +6,7 @@ mod events;
 mod ics;
 mod launchd;
 mod mcp;
+mod notify;
 mod outbox;
 mod rules;
 mod sync;
@@ -36,6 +37,7 @@ pub fn mcp_main() {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             db::init(&app.path().app_data_dir()?)?;
             events::init(app.handle().clone());
@@ -93,7 +95,15 @@ pub fn run() {
             commands::screener_list,
             commands::mail_unsubscribe,
             commands::mail_mark_all_read,
-            commands::mail_attachment_save
+            commands::mail_attachment_save,
+            commands::draft_save,
+            commands::draft_delete,
+            commands::draft_open,
+            commands::mail_archive_replied,
+            commands::signature_get,
+            commands::signature_set,
+            commands::image_sender_allowed,
+            commands::image_sender_allow
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

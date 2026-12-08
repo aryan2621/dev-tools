@@ -218,7 +218,11 @@ export default function App(): React.JSX.Element {
             onError={setToast}
             selectedThreadId={selected?.threadId ?? null}
             showAccount={filter === null && accounts.length > 1}
-            onSelect={(r) => setSelected({ accountId: r.account_id, threadId: r.thread_id })}
+            onSelect={(r) =>
+              r.labels.includes('\\Draft')
+                ? api.draftOpen(r.id).then((d) => openComposer(d)).catch((e) => fail(e))
+                : setSelected({ accountId: r.account_id, threadId: r.thread_id })
+            }
             onLoadMore={results || !canLoadOlder ? undefined : loadOlder}
           />
         )}

@@ -3,6 +3,7 @@ import type { Account, Attachment, Draft, Template } from '../../../shared/mail'
 import { api } from '../api'
 import { errorMessage, useAiStream } from '../lib'
 
+const AUTOSAVE_MS = 2000
 const MAX_ATTACH_BYTES = 25 * 1024 * 1024
 
 const readAttachment = (f: File): Promise<Attachment> =>
@@ -46,7 +47,39 @@ export default function Composer({
   const fileInput = useRef<HTMLInputElement>(null)
   const attachments = draft.attachments ?? []
   const ai = useAiStream()
+  const sig = useRef('')
+  const savedId = useRef<string | null>(initial.draftMessageId ?? null)
+  const chain = useRef<Promise<void>>(Promise.resolve())
+  const closed = useRef(false)
   const set = (patch: Partial<Draft>): void => setDraft((d) => ({ ...d, ...patch }))
+
+  useEffect(() => {
+    if (initial.draftMessageId) return
+    api
+      .signature(initial.accountId)
+      .then((text) => {
+        if (!text.trim()) return
+        sig.current = `\n\n-- \n${text}`
+        setDraft((d) => ({ ...d, text: d.text + sig.current }))
+      })
+      .catch((e) => onError(errorMessage(e)))
+  }, [])
+
+  useEffect(() => {
+    const blank = !draft.to && !draft.subject && (!draft.text.trim() || draft.text === sig.current)
+    if (draft === initial || blank) return
+    const t = setTimeout(() => {
+      chain.current = chain.current.then(async () => {
+        if (closed.current) return
+        try {
+          savedId.current = await api.draftSave({ ...draft, attachments: [], draftMessageId: undefined, remindDays: undefined }, savedId.current)
+        } catch (e) {
+          onError(errorMessage(e))
+        }
+      })
+    }, AUTOSAVE_MS)
+    return () => clearTimeout(t)
+  }, [draft])
 
   useEffect(() => {
     api.listTemplates().then(setTemplates).catch((e) => onError(errorMessage(e)))
@@ -94,16 +127,30 @@ export default function Composer({
   }, [])
 
   useEffect(() => {
-    if (aiThread && ai.text) set({ text: ai.text })
+    if (aiThread && ai.text) set({ text: ai.text + sig.current })
   }, [aiThread, ai.text])
 
-  const send = async (at: number | null): Promise<void> => {
+  const settle = async (): Promise<void> => {
+    closed.current = true
+    await chain.current
+  }
+
+  const send = async (at: number | null, archive = false): Promise<void> => {
+    await settle()
     try {
-      onQueued(await api.send(draft, at))
+      onQueued(await api.send({ ...draft, draftMessageId: savedId.current ?? undefined }, at))
+      if (archive && draft.inReplyTo) await api.archiveReplied(draft.accountId, draft.inReplyTo)
       onClose()
     } catch (e) {
+      closed.current = false
       onError(errorMessage(e))
     }
+  }
+
+  const discard = async (): Promise<void> => {
+    await settle()
+    if (savedId.current) await api.draftDelete(draft.accountId, savedId.current).catch((e) => onError(errorMessage(e)))
+    onClose()
   }
 
   const laterAt = later ? new Date(later).getTime() : NaN
@@ -186,11 +233,22 @@ export default function Composer({
       {ai.error && <div className="error">{ai.error}</div>}
       <div className="composer-actions">
         <button onClick={() => send(null)}>Send</button>
+        {draft.inReplyTo && <button onClick={() => send(null, true)}>Send &amp; Archive</button>}
+        <select
+          value={draft.remindDays ?? 0}
+          onChange={(e) => set({ remindDays: Number(e.target.value) || undefined })}
+          aria-label="Remind me if no reply"
+        >
+          <option value={0}>No reminder</option>
+          <option value={1}>Remind in 1 day</option>
+          <option value={3}>Remind in 3 days</option>
+          <option value={7}>Remind in 1 week</option>
+        </select>
         <input type="datetime-local" value={later} onChange={(e) => setLater(e.target.value)} />
         <button disabled={!(laterAt > Date.now())} onClick={() => send(laterAt)}>
           Send later
         </button>
-        <button onClick={onClose}>Discard</button>
+        <button onClick={discard}>Discard</button>
       </div>
     </div>
   )

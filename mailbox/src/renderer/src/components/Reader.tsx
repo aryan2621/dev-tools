@@ -75,9 +75,16 @@ export default function Reader({
   onError: (msg: string) => void
 }) {
   const [msgs, setMsgs] = useState<MessageRow[]>([])
-  const [loadImages, setLoadImages] = useState(true)
+  const [loadImages, setLoadImages] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const ai = useAiStream()
+  const sender = msgs.at(-1)?.from_email ?? null
+  const hasHtml = msgs.some((m) => m.html)
+
+  useEffect(() => {
+    setLoadImages(false)
+    if (sender) api.imageSenderAllowed(sender).then(setLoadImages).catch(() => {})
+  }, [sender])
 
   const load = useCallback(async () => {
     try {
@@ -202,9 +209,6 @@ export default function Reader({
           <option value="tomorrow">Tomorrow 8am</option>
           <option value="monday">Monday 8am</option>
         </select>
-        <label>
-          <input type="checkbox" checked={loadImages} onChange={(e) => setLoadImages(e.target.checked)} /> Load images
-        </label>
       </div>
       {mine.length > 0 && (
         <div className="msg-attachments">
@@ -216,6 +220,19 @@ export default function Reader({
               </button>
             </span>
           ))}
+        </div>
+      )}
+      {hasHtml && !loadImages && (
+        <div className="image-bar">
+          Remote images blocked · <button onClick={() => setLoadImages(true)}>Load images</button>
+          {sender && (
+            <>
+              {' · '}
+              <button onClick={() => api.allowImageSender(sender).then(() => setLoadImages(true)).catch((e) => onError(errorMessage(e)))}>
+                Always load from {sender}
+              </button>
+            </>
+          )}
         </div>
       )}
       {(ai.running || ai.text || ai.error) && (
