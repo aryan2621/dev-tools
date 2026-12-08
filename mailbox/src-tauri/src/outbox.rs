@@ -1,13 +1,15 @@
 use crate::{accounts, db, events};
 use lettre::message::header::{self, ContentType};
 use base64::Engine;
+use lettre::address::Envelope;
 use lettre::message::{Attachment as Part, Mailbox, Mailboxes, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Draft {
     pub account_id: i64,
@@ -21,6 +23,10 @@ pub struct Draft {
     pub attachments: Vec<Attachment>,
     #[serde(default)]
     pub calendar: Option<String>,
+    #[serde(default)]
+    pub draft_message_id: Option<String>,
+    #[serde(default)]
+    pub remind_days: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -35,22 +41,70 @@ fn content_type(v: &str) -> Result<ContentType, String> {
     ContentType::parse(v).map_err(|e| e.to_string())
 }
 
+pub fn markdown_html(text: &str) -> String {
+    use pulldown_cmark::{html::push_html, Event, Parser};
+    let mut out = String::new();
+    push_html(
+        &mut out,
+        Parser::new(text).map(|e| match e {
+            Event::Html(t) | Event::InlineHtml(t) => Event::Text(t),
+            Event::SoftBreak => Event::HardBreak,
+            e => e,
+        }),
+    );
+    out
+}
+
 fn body(draft: &Draft) -> Result<MultiPart, String> {
-    let text = SinglePart::plain(draft.text.clone());
-    let main = match &draft.calendar {
-        Some(ics) => MultiPart::alternative().singlepart(text).singlepart(
-            SinglePart::builder()
-                .header(content_type("text/calendar; method=REPLY; charset=UTF-8")?)
-                .body(ics.clone()),
-        ),
-        None => MultiPart::mixed().singlepart(text),
-    };
-    let mut out = if draft.calendar.is_some() { MultiPart::mixed().multipart(main) } else { main };
+    let mut main = MultiPart::alternative().singlepart(SinglePart::plain(draft.text.clone())).singlepart(SinglePart::html(markdown_html(&draft.text)));
+    if let Some(ics) = &draft.calendar {
+        main = main.singlepart(SinglePart::builder().header(content_type("text/calendar; method=REPLY; charset=UTF-8")?).body(ics.clone()));
+    }
+    if draft.attachments.is_empty() {
+        return Ok(main);
+    }
+    let mut out = MultiPart::mixed().multipart(main);
     for a in &draft.attachments {
         let bytes = base64::engine::general_purpose::STANDARD.decode(&a.data_b64).map_err(|e| format!("{}: {e}", a.name))?;
         out = out.singlepart(Part::new(a.name.clone()).body(bytes, content_type(&a.mime).or_else(|_| content_type("application/octet-stream"))?));
     }
     Ok(out)
+}
+
+static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+pub fn new_message_id() -> String {
+    format!("{}.{}@mailbox", db::now_ms(), COUNTER.fetch_add(1, Ordering::Relaxed))
+}
+
+pub fn build_message(draft: &Draft, from: Mailbox, message_id: &str, as_draft: bool) -> Result<Message, String> {
+    let mut msg = Message::builder().from(from.clone()).subject(draft.subject.clone()).message_id(Some(format!("<{message_id}>")));
+    match draft.to.parse::<Mailboxes>() {
+        Ok(to) if !draft.to.trim().is_empty() => msg = msg.mailbox(header::To::from(to)),
+        Err(e) if !as_draft => return Err(e.to_string()),
+        _ if as_draft => msg = msg.envelope(Envelope::new(Some(from.email.clone()), vec![from.email.clone()]).map_err(|e| e.to_string())?),
+        _ => return Err("Add a recipient".into()),
+    }
+    if let Some(cc) = draft.cc.as_deref().filter(|c| !c.trim().is_empty()) {
+        match cc.parse::<Mailboxes>() {
+            Ok(cc) => msg = msg.mailbox(header::Cc::from(cc)),
+            Err(e) if !as_draft => return Err(e.to_string()),
+            _ => {}
+        }
+    }
+    if let Some(r) = &draft.in_reply_to {
+        msg = msg.in_reply_to(r.clone());
+    }
+    if let Some(r) = &draft.references {
+        msg = msg.references(r.clone());
+    }
+    msg.multipart(body(draft)?).map_err(|e| e.to_string())
+}
+
+pub fn from_mailbox(account_id: i64) -> Result<(Mailbox, String, String), String> {
+    let (acc, pass) = accounts::get(account_id)?;
+    let from = Mailbox::new(acc.name.filter(|n| !n.is_empty()), acc.email.parse().map_err(|e| format!("{e}"))?);
+    Ok((from, acc.email, pass))
 }
 
 pub fn queue_send(draft: &Draft, send_at: i64) -> Result<i64, String> {
@@ -99,31 +153,12 @@ pub fn list_pending() -> Result<Vec<Pending>, String> {
         .collect())
 }
 
-async fn send(draft: &Draft) -> Result<(), String> {
-    let (acc, pass) = accounts::get(draft.account_id)?;
-    let from = Mailbox::new(acc.name.filter(|n| !n.is_empty()), acc.email.parse().map_err(|e| format!("{e}"))?);
-    let mut msg = Message::builder()
-        .from(from)
-        .mailbox(header::To::from(draft.to.parse::<Mailboxes>().map_err(|e| e.to_string())?))
-        .subject(draft.subject.clone());
-    if let Some(cc) = draft.cc.as_deref().filter(|c| !c.trim().is_empty()) {
-        msg = msg.mailbox(header::Cc::from(cc.parse::<Mailboxes>().map_err(|e| e.to_string())?));
-    }
-    if let Some(r) = &draft.in_reply_to {
-        msg = msg.in_reply_to(r.clone());
-    }
-    if let Some(r) = &draft.references {
-        msg = msg.references(r.clone());
-    }
-    let msg = if draft.attachments.is_empty() && draft.calendar.is_none() {
-        msg.header(ContentType::TEXT_PLAIN).body(draft.text.clone())
-    } else {
-        msg.multipart(body(draft)?)
-    }
-    .map_err(|e| e.to_string())?;
+async fn send(draft: &Draft, message_id: &str) -> Result<(), String> {
+    let (from, email, pass) = from_mailbox(draft.account_id)?;
+    let msg = build_message(draft, from, message_id, false)?;
     AsyncSmtpTransport::<Tokio1Executor>::relay("smtp.gmail.com")
         .map_err(|e| e.to_string())?
-        .credentials(Credentials::new(acc.email, pass))
+        .credentials(Credentials::new(email, pass))
         .build()
         .send(msg)
         .await
@@ -147,7 +182,14 @@ fn claim(id: i64) -> bool {
 
 async fn deliver(payload: &str) -> Result<Draft, (String, String)> {
     let draft: Draft = serde_json::from_str(payload).map_err(|e| (String::new(), e.to_string()))?;
-    send(&draft).await.map_err(|e| (draft.subject.clone(), e))?;
+    let message_id = new_message_id();
+    send(&draft, &message_id).await.map_err(|e| (draft.subject.clone(), e))?;
+    if let Some(days) = draft.remind_days {
+        db::add_reminder(draft.account_id, &message_id, db::now_ms() + days * 86_400_000);
+    }
+    if let Some(id) = &draft.draft_message_id {
+        crate::sync::delete_draft(draft.account_id, id).await.ok();
+    }
     Ok(draft)
 }
 
@@ -196,10 +238,29 @@ mod tests {
             references: None,
             attachments: vec![Attachment { name: "x.txt".into(), mime: "text/plain".into(), data_b64: "aGVsbG8=".into() }],
             calendar: Some("BEGIN:VCALENDAR".into()),
+            ..Default::default()
         };
         let raw = String::from_utf8(body(&draft).unwrap().formatted()).unwrap();
         assert!(raw.contains("text/calendar; method=REPLY"));
         assert!(raw.contains("filename=\"x.txt\""));
         assert!(raw.contains("hello"));
+    }
+
+    #[test]
+    fn markdown_escapes_html_and_keeps_breaks() {
+        let html = markdown_html("**hi**\nthere <b>x</b>");
+        assert!(html.contains("<strong>hi</strong>"));
+        assert!(html.contains("<br />"));
+        assert!(html.contains("&lt;b&gt;"));
+    }
+
+    #[test]
+    fn draft_without_recipient_builds() {
+        let from = Mailbox::new(None, "me@x.com".parse().unwrap());
+        let d = Draft { subject: "s".into(), text: "hi".into(), ..Default::default() };
+        let raw = String::from_utf8(build_message(&d, from.clone(), "id@mailbox", true).unwrap().formatted()).unwrap();
+        assert!(raw.contains("Message-ID: <id@mailbox>"));
+        assert!(raw.contains("text/html"));
+        assert!(build_message(&d, from, "id@mailbox", false).is_err());
     }
 }

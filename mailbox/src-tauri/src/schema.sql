@@ -43,3 +43,10 @@ CREATE TABLE IF NOT EXISTS senders (
   email TEXT PRIMARY KEY, decision TEXT NOT NULL CHECK (decision IN ('allow', 'block')));
 CREATE TABLE IF NOT EXISTS templates (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '');
+
+CREATE TABLE IF NOT EXISTS image_senders (email TEXT PRIMARY KEY);
+
+CREATE TABLE IF NOT EXISTS reminders (
+  account_id INTEGER NOT NULL, message_id TEXT NOT NULL, remind_at INTEGER NOT NULL,
+  PRIMARY KEY (account_id, message_id)
+);

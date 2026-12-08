@@ -783,3 +783,18 @@ button.link:hover:not(:disabled) {
   cursor: pointer;
   z-index: 30;
 }
+
+.image-bar {
+  padding: 8px 16px;
+  font-size: 12px;
+  color: var(--muted, #666);
+  border-bottom: 1px solid var(--border, #ddd);
+}
+.image-bar button {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

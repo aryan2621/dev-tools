@@ -14,8 +14,13 @@ pub fn emit<P: Serialize + Clone>(event: &str, payload: P) {
     }
 }
 
+pub fn app() -> Option<&'static AppHandle> {
+    APP.get()
+}
+
 pub fn mail_changed() {
-    emit("mail:changed", ())
+    emit("mail:changed", ());
+    crate::notify::update_badge();
 }
 
 pub fn toast(msg: impl Into<String>) {

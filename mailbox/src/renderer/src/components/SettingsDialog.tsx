@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Rule, Settings } from '../../../shared/mail'
+import type { Account, Rule, Settings } from '../../../shared/mail'
 import { api } from '../api'
 import { errorMessage } from '../lib'
 
@@ -10,7 +10,7 @@ type Props = {
   onError: (msg: string) => void
 }
 
-const TABS = ['General', 'Sending', 'Rules', 'Integrations'] as const
+const TABS = ['General', 'Signatures', 'Sending', 'Rules', 'Integrations'] as const
 type Tab = (typeof TABS)[number]
 
 const UNDO_OPTIONS = [
@@ -27,6 +27,15 @@ export default function SettingsDialog({ settings, onEdit, onSave, onError }: Pr
   const [bgSender, setBgSender] = useState(false)
   const [mcp, setMcp] = useState<boolean | null>(null)
   const [exe, setExe] = useState('')
+  const [sigs, setSigs] = useState<{ account: Account; text: string }[]>([])
+
+  useEffect(() => {
+    api
+      .listAccounts()
+      .then((accs) => Promise.all(accs.map(async (account) => ({ account, text: await api.signature(account.id) }))))
+      .then(setSigs)
+      .catch((e) => onError(errorMessage(e)))
+  }, [onError])
 
   useEffect(() => {
     api.backgroundSender().then(setBgSender).catch((e) => onError(errorMessage(e)))
@@ -115,6 +124,14 @@ export default function SettingsDialog({ settings, onEdit, onSave, onError }: Pr
                   />
                 </div>
                 <div className="set-row">
+                  <span>Notifications and Dock badge</span>
+                  <input
+                    type="checkbox"
+                    checked={settings.notify === '1'}
+                    onChange={(e) => onSave({ notify: e.target.checked ? '1' : '0' })}
+                  />
+                </div>
+                <div className="set-row">
                   <span>Ollama model</span>
                   <input
                     value={settings.ollamaModel}
@@ -124,6 +141,17 @@ export default function SettingsDialog({ settings, onEdit, onSave, onError }: Pr
                 </div>
               </>
             )}
+            {tab === 'Signatures' &&
+              sigs.map(({ account, text }) => (
+                <div key={account.id} className="set-row">
+                  <span>{account.email}</span>
+                  <textarea
+                    value={text}
+                    onChange={(e) => setSigs((l) => l.map((x) => (x.account.id === account.id ? { ...x, text: e.target.value } : x)))}
+                    onBlur={(e) => api.setSignature(account.id, e.target.value).catch((err) => onError(errorMessage(err)))}
+                  />
+                </div>
+              ))}
             {tab === 'Sending' && (
               <>
                 <div className="set-row">

@@ -1,5 +1,5 @@
 use crate::db::AttachmentMeta;
-use crate::{db, events, rules};
+use crate::{db, events, notify, rules};
 use async_imap::types::{Fetch, Flag, Name, NameAttribute};
 use async_imap::{Client, Session};
 use async_native_tls::TlsStream;
@@ -36,6 +36,7 @@ struct Paths {
     all: String,
     trash: Option<String>,
     spam: Option<String>,
+    drafts: Option<String>,
     labels: Vec<String>,
 }
 
@@ -310,6 +311,7 @@ async fn find_paths(s: &mut Sess) -> R<Paths> {
         all: special(&names, |a| matches!(a, NameAttribute::All)).unwrap_or_else(|| DEFAULT_ALL.to_string()),
         trash: special(&names, |a| matches!(a, NameAttribute::Trash)),
         spam: special(&names, |a| matches!(a, NameAttribute::Junk)),
+        drafts: special(&names, |a| matches!(a, NameAttribute::Drafts)),
         labels: names.iter().filter(|n| is_user_label(n)).map(|n| n.name().to_string()).collect(),
     })
 }
@@ -411,10 +413,14 @@ async fn sync_mail(s: &mut Sess, account_id: i64, path: &str) -> R<(Vec<i64>, bo
 
 async fn sync_all(s: &mut Sess, account_id: i64, paths: &Paths) -> R<()> {
     let (added, changed) = sync_mail(s, account_id, &paths.all).await?;
+    db::sync_reminders();
     if changed || !added.is_empty() {
         events::mail_changed();
     }
     rules::apply(&added).await;
+    if accounts().get(&account_id).is_some_and(|a| a.synced) {
+        notify::new_mail(&added);
+    }
     Ok(())
 }
 
@@ -557,6 +563,65 @@ pub async fn move_to(account_id: i64, uids: &[u32], target: Target) -> Result<()
     .ok_or("Gmail folder not found")?;
     s.uid_mv(uid_set(uids), &dest).await.map_err(err)?;
     s.logout().await.ok();
+    Ok(())
+}
+
+pub async fn open_draft(account_id: i64, uid: u32) -> R<crate::outbox::Draft> {
+    let raw = fetch_raw(account_id, uid).await?;
+    let m = MessageParser::default().parse(&raw).ok_or("Unreadable draft")?;
+    let reply = ids(m.in_reply_to()).into_iter().next();
+    Ok(crate::outbox::Draft {
+        account_id,
+        to: addr_text(m.to()),
+        cc: Some(addr_text(m.cc())).filter(|c| !c.is_empty()),
+        subject: m.subject().unwrap_or_default().to_string(),
+        text: m.body_text(0).unwrap_or_default().to_string(),
+        references: reply.clone(),
+        in_reply_to: reply,
+        draft_message_id: m.message_id().map(str::to_string),
+        ..Default::default()
+    })
+}
+
+async fn expunge_draft(s: &mut Sess, drafts: &str, message_id: &str) -> R<()> {
+    s.select(drafts).await.map_err(err)?;
+    let uids: Vec<u32> = s
+        .uid_search(format!("HEADER Message-ID {}", imap_quote(&format!("<{message_id}>"))))
+        .await
+        .map_err(err)?
+        .into_iter()
+        .collect();
+    if !uids.is_empty() {
+        s.uid_store(uid_set(&uids), "+FLAGS (\\Deleted)").await.map_err(err)?.try_collect::<Vec<_>>().await.map_err(err)?;
+        s.uid_expunge(uid_set(&uids)).await.map_err(err)?.try_collect::<Vec<_>>().await.map_err(err)?;
+    }
+    db::conn()
+        .execute(
+            "DELETE FROM messages WHERE message_id = ? AND EXISTS (SELECT 1 FROM json_each(labels) WHERE value = '\\Draft')",
+            [message_id],
+        )
+        .map_err(err)?;
+    Ok(())
+}
+
+pub async fn save_draft(account_id: i64, raw: Vec<u8>, replaces: Option<&str>) -> R<()> {
+    let (mut s, paths) = open_all(account_id).await?;
+    let drafts = paths.drafts.ok_or("No Drafts folder")?;
+    if let Some(id) = replaces {
+        expunge_draft(&mut s, &drafts, id).await?;
+    }
+    s.append(&drafts, Some("(\\Draft)"), None, raw).await.map_err(err)?;
+    s.logout().await.ok();
+    events::mail_changed();
+    Ok(())
+}
+
+pub async fn delete_draft(account_id: i64, message_id: &str) -> R<()> {
+    let (mut s, paths) = open_all(account_id).await?;
+    let drafts = paths.drafts.ok_or("No Drafts folder")?;
+    expunge_draft(&mut s, &drafts, message_id).await?;
+    s.logout().await.ok();
+    events::mail_changed();
     Ok(())
 }
 

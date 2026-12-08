@@ -58,6 +58,14 @@ export const api = {
   senderDecide: (email: string, decision: 'allow' | 'block') =>
     invoke<void>('sender_decide', { email, decision }),
   screenerList: (accountId: number | null) => invoke<MessageRow[]>('screener_list', { accountId }),
+  draftSave: (draft: Draft, replaces: string | null) => invoke<string>('draft_save', { draft, replaces }),
+  draftDelete: (accountId: number, messageId: string) => invoke<void>('draft_delete', { accountId, messageId }),
+  draftOpen: (id: number) => invoke<Draft>('draft_open', { id }),
+  archiveReplied: (accountId: number, inReplyTo: string) => invoke<void>('mail_archive_replied', { accountId, inReplyTo }),
+  signature: (accountId: number) => invoke<string>('signature_get', { accountId }),
+  setSignature: (accountId: number, text: string) => invoke<void>('signature_set', { accountId, text }),
+  imageSenderAllowed: (email: string) => invoke<boolean>('image_sender_allowed', { email }),
+  allowImageSender: (email: string) => invoke<void>('image_sender_allow', { email }),
   unsubscribe: (id: number) => invoke<'done' | { open: string }>('mail_unsubscribe', { id }),
   onMailChanged: (fn: () => void) => on<null>('mail:changed', () => fn()),
   onAiChunk: (fn: (reqId: string, text: string) => void) =>
