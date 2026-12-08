@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { Account, PendingSend, Settings, View } from '../../../shared/mail'
 import { api } from '../api'
-import { errorMessage } from '../lib'
+import { VIEWS, errorMessage } from '../lib'
 import AppPasswordHelp from './AppPasswordHelp'
 import SettingsDialog from './SettingsDialog'
+import Icon from './Icon'
 
 type Props = {
   accounts: Account[]
@@ -17,16 +18,6 @@ type Props = {
   onAccountsChanged: () => void
   onError: (msg: string) => void
 }
-
-const VIEWS: [View, string][] = [
-  ['inbox', 'Inbox'],
-  ['starred', 'Starred'],
-  ['pinned', 'Pinned'],
-  ['snoozed', 'Snoozed'],
-  ['sent', 'Sent'],
-  ['drafts', 'Drafts'],
-  ['all', 'All Mail']
-]
 
 export default function Sidebar({
   accounts,
@@ -108,53 +99,66 @@ export default function Sidebar({
       <button className="primary" onClick={onCompose} disabled={!accounts.length}>
         Compose
       </button>
-      <nav>
-        <div className={`nav-item${filter === null ? ' active' : ''}`} onClick={() => onFilter(null)}>
-          All inboxes
-        </div>
+      <nav aria-label="Mailboxes">
         {VIEWS.map(([v, name]) => (
-          <div key={v} className={`nav-item${view === v ? ' active' : ''}`} onClick={() => onView(v)}>
+          <button key={v} className={`nav-item${view === v ? ' active' : ''}`} aria-current={view === v} onClick={() => onView(v)}>
             {name}
-          </div>
+          </button>
         ))}
         {settings?.screener === '1' && (
-          <div className={`nav-item${view === 'screener' ? ' active' : ''}`} onClick={() => onView('screener')}>
-            Screener ({screenerCount})
-          </div>
+          <button
+            className={`nav-item${view === 'screener' ? ' active' : ''}`}
+            aria-current={view === 'screener'}
+            onClick={() => onView('screener')}
+          >
+            Screener
+            {screenerCount > 0 && <span className="nav-count">{screenerCount}</span>}
+          </button>
         )}
-        {labels.length > 0 && <div className="nav-heading">Labels</div>}
+        {labels.length > 0 && <h4 className="nav-heading">Labels</h4>}
         {labels.map((l) => (
-          <div key={l} className={`nav-item${view === `label:${l}` ? ' active' : ''}`} onClick={() => onView(`label:${l}`)}>
+          <button
+            key={l}
+            className={`nav-item${view === `label:${l}` ? ' active' : ''}`}
+            aria-current={view === `label:${l}`}
+            onClick={() => onView(`label:${l}`)}
+          >
             <span className="nav-label" title={l}>
               {l}
             </span>
-          </div>
+          </button>
         ))}
-        <div className="nav-heading">Accounts</div>
+        <h4 className="nav-heading">Accounts</h4>
+        {accounts.length > 1 && (
+          <button className={`nav-item account${filter === null ? ' current' : ''}`} aria-pressed={filter === null} onClick={() => onFilter(null)}>
+            All accounts
+          </button>
+        )}
         {accounts.map((a) => (
-          <div key={a.id} className={`nav-item${filter === a.id ? ' active' : ''}`} onClick={() => onFilter(a.id)}>
-            <span className="nav-label" title={a.email}>
-              {a.email}
-            </span>
+          <div key={a.id} className="nav-row">
             <button
-              className="icon"
-              title="Remove account"
-              onClick={(e) => {
-                e.stopPropagation()
-                remove(a)
-              }}
+              className={`nav-item account${filter === a.id || accounts.length === 1 ? ' current' : ''}`}
+              aria-pressed={filter === a.id}
+              onClick={() => onFilter(filter === a.id ? null : a.id)}
             >
-              ×
+              <span className="nav-label" title={a.email}>
+                {a.email}
+              </span>
+            </button>
+            <button className="icon nav-remove" aria-label={`Remove ${a.email}`} title="Remove account" onClick={() => remove(a)}>
+              <Icon name="x" />
             </button>
           </div>
         ))}
+        <button className="nav-item quiet" onClick={() => setAdding((v) => !v)}>
+          {adding ? 'Cancel' : '+ Add account'}
+        </button>
       </nav>
-      <button onClick={() => setAdding((v) => !v)}>{adding ? 'Cancel' : 'Add account'}</button>
       {adding && (
         <form className="side-form" onSubmit={add}>
-          <input name="email" type="email" placeholder="Email" required />
-          <input name="pass" type="password" placeholder="Google app password" required />
-          <input name="name" placeholder="Display name" />
+          <input name="email" type="email" placeholder="Email" aria-label="Email" required />
+          <input name="pass" type="password" placeholder="Google app password" aria-label="Google app password" required />
+          <input name="name" placeholder="Display name" aria-label="Display name" />
           <button className="primary" disabled={busy}>
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
@@ -172,7 +176,9 @@ export default function Sidebar({
               </div>
               <small>{new Date(p.sendAt).toLocaleString()}</small>
               {p.error && <div className="error">{p.error}</div>}
-              <button onClick={() => cancelPending(p.id)}>Cancel</button>
+              <button className="link" onClick={() => cancelPending(p.id)}>
+                Cancel send
+              </button>
             </div>
           ))}
         </section>

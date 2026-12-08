@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Account, Attachment, Draft, Template } from '../../../shared/mail'
 import { api } from '../api'
 import { errorMessage, useAiStream } from '../lib'
+import Icon from './Icon'
 
 const AUTOSAVE_MS = 2000
 const MAX_ATTACH_BYTES = 25 * 1024 * 1024
@@ -165,8 +166,9 @@ export default function Composer({
   const laterAt = later ? new Date(later).getTime() : NaN
 
   return (
-    <div className="composer">
-      <label>
+    <section className="composer" aria-label="Compose message">
+      <h2 className="composer-title">{draft.inReplyTo ? 'Reply' : 'New message'}</h2>
+      <label className="composer-from">
         From
         <select value={draft.accountId} onChange={(e) => set({ accountId: Number(e.target.value) })}>
           {accounts.map((a) => (
@@ -176,10 +178,12 @@ export default function Composer({
           ))}
         </select>
       </label>
-      <input placeholder="To" value={draft.to} onChange={(e) => set({ to: e.target.value })} />
-      <input placeholder="Cc" value={draft.cc ?? ''} onChange={(e) => set({ cc: e.target.value })} />
-      <input placeholder="Subject" value={draft.subject} onChange={(e) => set({ subject: e.target.value })} />
+      <input aria-label="To" placeholder="To" value={draft.to} onChange={(e) => set({ to: e.target.value })} />
+      <input aria-label="Cc" placeholder="Cc" value={draft.cc ?? ''} onChange={(e) => set({ cc: e.target.value })} />
+      <input aria-label="Subject" placeholder="Subject" value={draft.subject} onChange={(e) => set({ subject: e.target.value })} />
       <textarea
+        aria-label="Message"
+        placeholder="Write your message. Markdown is supported."
         value={draft.text}
         readOnly={ai.running}
         onChange={(e) => set({ text: e.target.value })}
@@ -233,7 +237,7 @@ export default function Composer({
               aria-label={`Remove ${a.name}`}
               onClick={() => set({ attachments: attachments.filter((_, j) => j !== i) })}
             >
-              ×
+              <Icon name="x" />
             </button>
           </span>
         ))}
@@ -241,8 +245,8 @@ export default function Composer({
       {attachError && <div className="error">{attachError}</div>}
       {ai.error && <div className="error">{ai.error}</div>}
       <div className="composer-actions">
-        <button disabled={busy} onClick={() => send(null)}>
-          Send
+        <button className="primary" disabled={busy} onClick={() => send(null)}>
+          {busy ? 'Sending…' : 'Send'}
         </button>
         {draft.inReplyTo && (
           <button disabled={busy} onClick={() => send(null, true)}>
@@ -259,12 +263,14 @@ export default function Composer({
           <option value={3}>Remind in 3 days</option>
           <option value={7}>Remind in 1 week</option>
         </select>
-        <input type="datetime-local" value={later} onChange={(e) => setLater(e.target.value)} />
+        <input type="datetime-local" aria-label="Send later at" value={later} onChange={(e) => setLater(e.target.value)} />
         <button disabled={busy || !(laterAt > Date.now())} onClick={() => send(laterAt)}>
           Send later
         </button>
-        <button onClick={discard}>Discard</button>
+        <button className="danger push-end" onClick={discard}>
+          Discard
+        </button>
       </div>
-    </div>
+    </section>
   )
 }

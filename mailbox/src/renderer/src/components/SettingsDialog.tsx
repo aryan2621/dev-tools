@@ -261,7 +261,8 @@ export default function SettingsDialog({ settings, onEdit, onSave, onError }: Pr
                   </div>
                 ))}
                 <form className="rule-form" onSubmit={addRule}>
-                  <select value={ruleField} onChange={(e) => setRuleField(e.target.value as Rule['field'])}>
+                  <span>If</span>
+                  <select aria-label="Field" value={ruleField} onChange={(e) => setRuleField(e.target.value as Rule['field'])}>
                     {RULE_FIELDS.map(([v, l]) => (
                       <option key={v} value={v}>
                         {l}
@@ -269,9 +270,10 @@ export default function SettingsDialog({ settings, onEdit, onSave, onError }: Pr
                     ))}
                   </select>
                   {ruleField !== 'has_attachment' && (
-                    <input name="contains" placeholder="contains…" required={ruleField !== 'list'} />
+                    <input name="contains" aria-label="Contains" placeholder="contains…" required={ruleField !== 'list'} />
                   )}
-                  <select name="action" value={ruleAction} onChange={(e) => setRuleAction(e.target.value)}>
+                  <span>then</span>
+                  <select name="action" aria-label="Action" value={ruleAction} onChange={(e) => setRuleAction(e.target.value)}>
                     {SIMPLE_ACTIONS.map(([v, l]) => (
                       <option key={v} value={v}>
                         {l}
@@ -281,7 +283,7 @@ export default function SettingsDialog({ settings, onEdit, onSave, onError }: Pr
                     <option value="snooze">Snooze</option>
                   </select>
                   {ruleAction === 'label' && (
-                    <select name="detail" required>
+                    <select name="detail" aria-label="Label" required>
                       {labels.map((l) => (
                         <option key={l} value={l}>
                           {l}
@@ -290,7 +292,7 @@ export default function SettingsDialog({ settings, onEdit, onSave, onError }: Pr
                     </select>
                   )}
                   {ruleAction === 'snooze' && (
-                    <input name="detail" type="number" min="1" defaultValue="4" title="Hours" required />
+                    <input name="detail" type="number" min="1" defaultValue="4" aria-label="Hours" title="Hours" required />
                   )}
                   <button>Add</button>
                 </form>

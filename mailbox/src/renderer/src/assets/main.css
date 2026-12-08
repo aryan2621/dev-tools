@@ -4,7 +4,8 @@
   --bg-hover: #e6e6ea;
   --bg-sel: #0a6cff;
   --fg: #1d1d1f;
-  --fg-dim: #6e6e73;
+  --fg-dim: #616166;
+  --star: #e0a100;
   --border: #d8d8dc;
   --accent: #0a6cff;
   --danger: #d70015;
@@ -17,7 +18,8 @@
     --bg-side: #2a2a2d;
     --bg-hover: #38383c;
     --fg: #f2f2f7;
-    --fg-dim: #98989f;
+    --fg-dim: #a1a1a8;
+    --star: #ffcc33;
     --border: #3a3a3e;
     --accent: #3b8cff;
     --danger: #ff6961;
@@ -71,11 +73,46 @@ textarea:focus {
 }
 
 button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 5px 12px;
   cursor: pointer;
+  transition: transform 100ms cubic-bezier(0.23, 1, 0.32, 1), background-color 120ms;
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+button:focus-visible,
+.row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+button.danger {
+  color: var(--danger);
+}
+
+.push-end {
+  margin-left: auto;
+}
+
+.dim {
+  color: var(--fg-dim);
+}
+
+.icon-svg {
+  flex-shrink: 0;
 }
 
 button:hover:not(:disabled) {
@@ -122,18 +159,73 @@ button.icon {
   -webkit-app-region: drag;
 }
 
+nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .nav-item {
   display: flex;
-  margin-bottom: 2px;
+  width: 100%;
   align-items: center;
   justify-content: space-between;
   padding: 5px 8px;
+  border: 0;
   border-radius: 6px;
+  background: none;
+  text-align: left;
   cursor: pointer;
   -webkit-app-region: no-drag;
 }
 
-.nav-item:hover {
+.nav-item:active:not(:disabled) {
+  transform: none;
+}
+
+.nav-item.account.current {
+  background: var(--bg-hover);
+  font-weight: 600;
+}
+
+.nav-item.quiet,
+.settings-open {
+  color: var(--fg-dim);
+}
+
+.nav-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-dim);
+}
+
+.nav-item.active .nav-count {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.nav-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.nav-row .nav-item {
+  padding-right: 28px;
+}
+
+.nav-remove {
+  position: absolute;
+  right: 4px;
+  padding: 4px;
+  opacity: 0;
+}
+
+.nav-row:hover .nav-remove,
+.nav-remove:focus-visible {
+  opacity: 1;
+}
+
+.nav-item:hover:not(.active) {
   background: var(--bg-hover);
 }
 
@@ -207,7 +299,8 @@ button.icon {
 }
 
 .row {
-  padding: 8px 12px;
+  padding: 9px 12px 9px 20px;
+  position: relative;
   border-bottom: 1px solid var(--border);
   cursor: pointer;
 }
@@ -236,7 +329,42 @@ button.icon {
 .row-top {
   display: flex;
   gap: 6px;
-  align-items: baseline;
+  align-items: center;
+}
+
+.unread-dot {
+  position: absolute;
+  left: 7px;
+  top: 15px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.row.selected .unread-dot {
+  background: #fff;
+}
+
+.row-flag {
+  display: inline-flex;
+  color: var(--fg-dim);
+}
+
+.row-flag.star {
+  color: var(--star);
+}
+
+.row.selected .row-flag {
+  color: #fff;
+}
+
+.row-date {
+  font-variant-numeric: tabular-nums;
+}
+
+.message-list .empty {
+  padding: 40px 20px;
 }
 
 .row-from {
@@ -292,18 +420,64 @@ button.icon {
 }
 
 .reader-head {
-  padding: 8px 20px 12px;
+  padding: 4px 20px 14px;
   border-bottom: 1px solid var(--border);
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .reader-head h2 {
-  flex: 1 1 100%;
   margin: 0;
-  font-size: 18px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.tb-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tb-end {
+  margin-left: auto;
+}
+
+.toolbar button,
+.toolbar select {
+  padding: 4px 10px;
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.info-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 20px;
+  font-size: 12px;
+  color: var(--fg-dim);
+  background: var(--bg-side);
+  border-bottom: 1px solid var(--border);
+}
+
+.info-bar b {
+  color: var(--fg);
 }
 
 .ai-box {
@@ -323,10 +497,33 @@ button.icon {
 .msg-head {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   gap: 10px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
   color: var(--fg-dim);
   font-size: 12px;
+}
+
+.msg-who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.msg-who b {
+  color: var(--fg);
+  font-size: 13px;
+}
+
+.msg-who span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msg-head time {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .mail-frame {
@@ -361,6 +558,24 @@ button.icon {
   z-index: 10;
 }
 
+.composer-title {
+  margin: 0 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.composer-from {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-dim);
+}
+
+.composer-from select {
+  flex: 1;
+  color: var(--fg);
+}
+
 .composer textarea {
   flex: 1;
   resize: none;
@@ -368,6 +583,7 @@ button.icon {
 
 .composer-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -403,8 +619,8 @@ button.icon {
   transform: translateX(-50%);
   max-width: 480px;
   padding: 8px 14px;
-  background: var(--danger);
-  color: #fff;
+  background: var(--fg);
+  color: var(--bg);
   border-radius: 8px;
   box-shadow: var(--shadow);
   cursor: pointer;
@@ -515,10 +731,25 @@ button.link:hover:not(:disabled) {
   .spinner {
     animation: none;
   }
+
+  button {
+    transition: none;
+  }
+
+  button:active:not(:disabled) {
+    transform: none;
+  }
 }
 
 .row-attach {
+  display: inline-flex;
+  vertical-align: -2px;
   margin-right: 4px;
+}
+
+.row.selected .label-chip {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
 }
 
 .composer-extras {
@@ -544,10 +775,10 @@ button.link:hover:not(:disabled) {
 }
 
 .attach-chip button {
+  padding: 2px;
   border: 0;
   background: none;
-  color: var(--accent);
-  cursor: pointer;
+  color: inherit;
 }
 
 .invite-card {
@@ -593,6 +824,10 @@ button.link:hover:not(:disabled) {
 
 .settings-open {
   margin-top: auto;
+  justify-content: flex-start;
+  border: 0;
+  background: none;
+  padding: 5px 8px;
 }
 
 .scheduled + .settings-open {
@@ -711,12 +946,23 @@ button.link:hover:not(:disabled) {
 
 .rule-form {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   margin-top: 12px;
 }
 
-.rule-form input {
+.rule-form > span {
+  color: var(--fg-dim);
+}
+
+.rule-form input:not([type='number']) {
   flex: 1;
+  min-width: 120px;
+}
+
+.rule-form input[type='number'] {
+  width: 64px;
 }
 
 .mail-frame.loading {
@@ -788,39 +1034,60 @@ button.link:hover:not(:disabled) {
 .label-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 6px;
+  gap: 3px;
+  padding: 1px 7px;
   margin-right: 4px;
-  border-radius: 8px;
+  border-radius: 4px;
   font-size: 11px;
   background: var(--bg-hover);
   color: var(--fg);
 }
 
 .label-chip button {
-  padding: 0;
+  padding: 1px;
   border: 0;
   background: none;
-  cursor: pointer;
-  color: inherit;
+  color: var(--fg-dim);
 }
 
 .row.checked {
   background: var(--bg-hover);
 }
 
-.bulk-bar,
-.list-tools {
+.bulk-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 6px 10px;
+  padding: 8px 10px;
+  background: var(--bg-side);
   border-bottom: 1px solid var(--border);
   align-items: center;
 }
 
-.list-tools {
-  justify-content: flex-end;
+.bulk-bar b {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.list-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.list-head h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .msg-attachments {
@@ -839,23 +1106,12 @@ kbd {
 }
 
 .nav-heading {
-  margin: 10px 0 4px;
+  margin: 14px 8px 4px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   font-size: 11px;
   text-transform: uppercase;
   color: var(--fg-dim);
 }
 
-.image-bar {
-  padding: 8px 16px;
-  font-size: 12px;
-  color: var(--muted, #666);
-  border-bottom: 1px solid var(--border, #ddd);
-}
-.image-bar button {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: inherit;
-  text-decoration: underline;
-  cursor: pointer;
-}
+

@@ -40,6 +40,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         conn.execute_batch("ALTER TABLE rules RENAME TO rules_old;")?;
     }
     conn.execute_batch(include_str!("schema.sql"))?;
+    conn.execute_batch(r"UPDATE messages SET labels = REPLACE(labels, '\\\\', '\\') WHERE INSTR(labels, '\\\\') > 0;")?;
     if restrictive_rules {
         conn.execute_batch("INSERT INTO rules SELECT id, field, contains, action FROM rules_old; DROP TABLE rules_old;")?;
     }

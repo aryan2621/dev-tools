@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { MessageRow } from '../../../shared/mail'
 import { api } from '../api'
 import { errorMessage, userLabels } from '../lib'
+import Icon from './Icon'
 
 type Props = {
   rows: MessageRow[]
@@ -70,18 +71,18 @@ export default function MessageList({
     setLoadingMore(true)
     onLoadMore?.().finally(() => setLoadingMore(false))
   }
-  if (!rows.length && !onLoadMore) return <div className="empty">No messages</div>
   return (
-    <ul className="message-list">
+    <ul className="message-list" aria-label="Conversations">
+      {!rows.length && <li className="empty">Nothing here yet</li>}
       {checked.size > 1 && (
-        <li className="bulk-bar">
+        <li className="bulk-bar" role="toolbar" aria-label="Selected conversations">
           <b>{checked.size} selected</b>
           <button onClick={() => bulk((r) => api.archive(r.account_id, r.thread_id))}>Archive</button>
           <button onClick={() => bulk((r) => api.setSeen(r.id, true))}>Mark read</button>
           <button onClick={() => bulk((r) => api.setSeen(r.id, false))}>Mark unread</button>
           <button onClick={() => bulk((r) => api.star(r.account_id, r.thread_id, true))}>Star</button>
-          <button onClick={() => bulk((r) => api.move(r.account_id, r.thread_id, 'trash'))}>Trash</button>
           <select
+            aria-label="Add label"
             value=""
             onChange={(e) => bulk((r) => api.label(r.account_id, r.thread_id, e.target.value, true))}
           >
@@ -92,18 +93,34 @@ export default function MessageList({
               <option key={l}>{l}</option>
             ))}
           </select>
+          <button className="danger" onClick={() => bulk((r) => api.move(r.account_id, r.thread_id, 'trash'))}>
+            Trash
+          </button>
+          <button className="link" onClick={() => setChecked(new Set())}>
+            Clear
+          </button>
         </li>
       )}
       {rows.map((r, i) => (
         <li
           key={rowKey(r)}
           className={`row${rowKey(r) === selectedKey ? ' selected' : ''}${r.seen === 0 ? ' unread' : ''}${checked.has(rowKey(r)) ? ' checked' : ''}`}
+          aria-selected={rowKey(r) === selectedKey}
           onClick={(e) => click(r, i, e)}
         >
           <div className="row-top">
-            {r.flagged === 1 && <span aria-label="starred">★</span>}
-            {r.pinned === 1 && <span aria-label="pinned">📌</span>}
+            {r.seen === 0 && <span className="unread-dot" aria-label="unread" />}
             <span className="row-from">{senderName(r.from_addr)}</span>
+            {r.pinned === 1 && (
+              <span className="row-flag" aria-label="pinned">
+                <Icon name="pin" filled />
+              </span>
+            )}
+            {r.flagged === 1 && (
+              <span className="row-flag star" aria-label="starred">
+                <Icon name="star" filled />
+              </span>
+            )}
             {(r.cnt ?? 1) > 1 && <span className="row-cnt">{r.cnt}</span>}
             <span className="row-date">{formatDate(r.date)}</span>
           </div>
@@ -111,7 +128,7 @@ export default function MessageList({
           <div className="row-snippet">
             {r.has_attach === 1 && (
               <span className="row-attach" aria-label="has attachment">
-                📎
+                <Icon name="clip" />
               </span>
             )}
             {userLabels(r.labels).map((l) => (

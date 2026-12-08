@@ -187,8 +187,17 @@ fn invite_ics(m: &Message) -> Option<String> {
         .map(str::to_string)
 }
 
+fn imap_unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        out.push(if c == '\\' { chars.next().unwrap_or(c) } else { c });
+    }
+    out
+}
+
 fn fetch_labels(f: &Fetch) -> String {
-    let labels: Vec<String> = f.gmail_labels().map(|l| l.iter().map(|x| utf7_decode(x)).collect()).unwrap_or_default();
+    let labels: Vec<String> = f.gmail_labels().map(|l| l.iter().map(|x| utf7_decode(&imap_unescape(x))).collect()).unwrap_or_default();
     serde_json::to_string(&labels).unwrap_or_else(|_| "[]".into())
 }
 
@@ -845,6 +854,8 @@ mod tests {
         assert_eq!(utf7_encode("A&B"), "A&-B");
         assert_eq!(utf7_encode("Café"), "Caf&AOk-");
         assert_eq!(utf7_decode("&ZeVnLIqe-"), "日本語");
+        assert_eq!(imap_unescape(r#"\\Inbox"#), r"\Inbox");
+        assert_eq!(imap_unescape(r#"a\"b"#), r#"a"b"#);
         assert_eq!(utf7_decode("bad&!!-x"), "bad&!!-x");
     }
 

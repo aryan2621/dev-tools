@@ -4,6 +4,7 @@ import { replyHeaders, replySubject, type Draft, type Invite, type MessageRow } 
 import { api } from '../api'
 import { REPLY_EVENT, errorMessage, useAiStream, userLabels } from '../lib'
 import MailFrame from './MailFrame'
+import Icon from './Icon'
 
 function formatSize(n: number): string {
   if (n < 1024) return `${n} B`
@@ -179,68 +180,100 @@ export default function Reader({
   return (
     <div className="reader">
       <div className="reader-head">
-        <h2>{msgs[0]?.subject}</h2>
-        <button onClick={() => reply(false)}>Reply</button>
-        <button onClick={() => reply(true)}>Draft reply with AI</button>
-        <button onClick={() => ai.start('summary', accountId, threadId)}>Summarize</button>
-        {screener && last?.from_email && (
-          <>
-            <button onClick={() => run(() => api.senderDecide(last.from_email!, 'allow'))}>Allow</button>
-            <button onClick={() => run(() => api.senderDecide(last.from_email!, 'block'))}>Block</button>
-          </>
-        )}
-        {last?.unsub && <button onClick={() => unsubscribe(last.id)}>Unsubscribe</button>}
-        {inInbox ? (
-          <button onClick={() => run(() => api.archive(accountId, threadId))}>Archive</button>
-        ) : (
-          <button onClick={() => act(() => api.label(accountId, threadId, '\\Inbox', true))}>Move to Inbox</button>
-        )}
-        <button onClick={() => act(() => api.star(accountId, threadId, !starred))}>{starred ? 'Unstar' : 'Star'}</button>
-        <button onClick={() => act(() => api.pin(accountId, threadId, !pinned))}>{pinned ? 'Unpin' : 'Pin'}</button>
-        <button onClick={() => run(() => api.move(accountId, threadId, 'trash'))}>Trash</button>
-        <button onClick={() => run(() => api.move(accountId, threadId, 'spam'))}>Report spam</button>
-        <select value="" onChange={(e) => act(() => api.label(accountId, threadId, e.target.value, true))}>
-          <option value="" disabled>
-            Label
-          </option>
-          {labels
-            .filter((l) => !mine.includes(l))
-            .map((l) => (
-              <option key={l}>{l}</option>
+        <div className="toolbar" role="toolbar" aria-label="Conversation actions">
+          <div className="tb-group">
+            <button className="primary" onClick={() => reply(false)}>
+              Reply
+            </button>
+            {inInbox ? (
+              <button onClick={() => run(() => api.archive(accountId, threadId))}>Archive</button>
+            ) : (
+              <button onClick={() => act(() => api.label(accountId, threadId, '\\Inbox', true))}>Move to Inbox</button>
+            )}
+          </div>
+          <div className="tb-group">
+            <button aria-pressed={starred} onClick={() => act(() => api.star(accountId, threadId, !starred))}>
+              <Icon name="star" filled={starred} /> {starred ? 'Starred' : 'Star'}
+            </button>
+            <button aria-pressed={pinned} onClick={() => act(() => api.pin(accountId, threadId, !pinned))}>
+              <Icon name="pin" filled={pinned} /> {pinned ? 'Pinned' : 'Pin'}
+            </button>
+            <button onClick={() => run(() => api.setSeen(msgs[msgs.length - 1].id, false))}>Mark unread</button>
+            <select aria-label="Add label" value="" onChange={(e) => act(() => api.label(accountId, threadId, e.target.value, true))}>
+              <option value="" disabled>
+                Label
+              </option>
+              {labels
+                .filter((l) => !mine.includes(l))
+                .map((l) => (
+                  <option key={l}>{l}</option>
+                ))}
+            </select>
+            <select
+              aria-label="Snooze"
+              value=""
+              onChange={(e) => run(() => api.snooze(accountId, threadId, snoozeTime(e.target.value)))}
+            >
+              <option value="" disabled>
+                Snooze
+              </option>
+              <option value="hour">1 hour</option>
+              <option value="tomorrow">Tomorrow 8am</option>
+              <option value="monday">Monday 8am</option>
+            </select>
+          </div>
+          <div className="tb-group">
+            <button onClick={() => ai.start('summary', accountId, threadId)}>Summarize</button>
+            <button onClick={() => reply(true)}>Draft reply with AI</button>
+          </div>
+          <div className="tb-group tb-end">
+            <button className="danger" onClick={() => run(() => api.move(accountId, threadId, 'trash'))}>
+              Trash
+            </button>
+            <button className="danger" onClick={() => run(() => api.move(accountId, threadId, 'spam'))}>
+              Spam
+            </button>
+          </div>
+        </div>
+        <h2>{msgs[0]?.subject || '(no subject)'}</h2>
+        {(mine.length > 0 || last?.unsub) && (
+          <div className="chip-row">
+            {mine.map((l) => (
+              <span key={l} className="label-chip">
+                {l}
+                <button aria-label={`Remove label ${l}`} title="Remove label" onClick={() => act(() => api.label(accountId, threadId, l, false))}>
+                  <Icon name="x" />
+                </button>
+              </span>
             ))}
-        </select>
-        <button onClick={() => run(() => api.setSeen(msgs[msgs.length - 1].id, false))}>Mark unread</button>
-        <select
-          value=""
-          onChange={(e) => run(() => api.snooze(accountId, threadId, snoozeTime(e.target.value)))}
-        >
-          <option value="" disabled>
-            Snooze
-          </option>
-          <option value="hour">1 hour</option>
-          <option value="tomorrow">Tomorrow 8am</option>
-          <option value="monday">Monday 8am</option>
-        </select>
-      </div>
-      {mine.length > 0 && (
-        <div className="msg-attachments">
-          {mine.map((l) => (
-            <span key={l} className="label-chip">
-              {l}
-              <button title="Remove label" onClick={() => act(() => api.label(accountId, threadId, l, false))}>
-                ×
+            {last?.unsub && (
+              <button className="link" onClick={() => unsubscribe(last.id)}>
+                Unsubscribe
               </button>
-            </span>
-          ))}
+            )}
+          </div>
+        )}
+      </div>
+      {screener && last?.from_email && (
+        <div className="info-bar">
+          New sender <b>{last.from_email}</b>. Let their mail into your Inbox?
+          <button className="primary" onClick={() => run(() => api.senderDecide(last.from_email!, 'allow'))}>
+            Allow
+          </button>
+          <button onClick={() => run(() => api.senderDecide(last.from_email!, 'block'))}>Block</button>
         </div>
       )}
       {hasHtml && !loadImages && (
-        <div className="image-bar">
-          Remote images blocked · <button onClick={() => setLoadImages(true)}>Load images</button>
+        <div className="info-bar">
+          Remote images are blocked to stop tracking.
+          <button className="link" onClick={() => setLoadImages(true)}>
+            Load images
+          </button>
           {sender && (
             <>
-              {' · '}
-              <button onClick={() => api.allowImageSender(sender).then(() => setLoadImages(true)).catch((e) => onError(errorMessage(e)))}>
+              <button
+                className="link"
+                onClick={() => api.allowImageSender(sender).then(() => setLoadImages(true)).catch((e) => onError(errorMessage(e)))}>
                 Always load from {sender}
               </button>
             </>
@@ -248,7 +281,7 @@ export default function Reader({
         </div>
       )}
       {(ai.running || ai.text || ai.error) && (
-        <div className="ai-box" style={{ whiteSpace: 'pre-wrap' }}>
+        <div className="ai-box" aria-live="polite">
           {ai.text || (ai.running && 'Thinking…')}
           {ai.error && <div className="error">{ai.error}</div>}
         </div>
@@ -259,13 +292,17 @@ export default function Reader({
       {msgs.map((m) => (
         <div className="msg" key={m.id}>
           <div className="msg-head">
-            <b>{m.from_addr}</b> <span>{m.to_addr}</span> <span>{new Date(m.date).toLocaleString()}</span>
+            <div className="msg-who">
+              <b>{m.from_addr}</b>
+              <span>to {m.to_addr}</span>
+            </div>
+            <time dateTime={new Date(m.date).toISOString()}>{new Date(m.date).toLocaleString()}</time>
           </div>
           {m.attachments.length > 0 && (
             <div className="msg-attachments">
               {m.attachments.map((a, i) => (
                 <button key={i} className="attach-chip" onClick={() => saveAttachment(m.id, i)}>
-                  📎 {a.name} ({formatSize(a.size)})
+                  <Icon name="clip" /> {a.name} <span className="dim">{formatSize(a.size)}</span>
                 </button>
               ))}
             </div>

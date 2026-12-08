@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Account, Draft, MessageRow, View } from '../../shared/mail'
 import { api } from './api'
-import { REPLY_EVENT, errorMessage } from './lib'
+import { REPLY_EVENT, errorMessage, viewName } from './lib'
 import Sidebar from './components/Sidebar'
 import MessageList from './components/MessageList'
 import Skeleton from './components/Skeleton'
@@ -213,6 +213,8 @@ export default function App(): React.JSX.Element {
           <input
             ref={searchRef}
             value={query}
+            type="search"
+            aria-label="Search mail"
             placeholder="Search mail (⌘K)"
             onChange={(e) => {
               setQuery(e.target.value)
@@ -224,8 +226,13 @@ export default function App(): React.JSX.Element {
             }}
           />
         </div>
-        <div className="list-tools">
-          <button onClick={() => api.markAllRead(filter, view).catch(fail)}>Mark all read</button>
+        <div className="list-head">
+          <h1>{results ? `Results for “${query.trim()}”` : viewName(view)}</h1>
+          {!results && (
+            <button className="link" onClick={() => api.markAllRead(filter, view).catch(fail)}>
+              Mark all read
+            </button>
+          )}
         </div>
         {searching || loading ? (
           <Skeleton count={8} className="message-list" />
@@ -283,14 +290,14 @@ export default function App(): React.JSX.Element {
         />
       )}
       {pending && (
-        <div className="undo-bar">
+        <div className="undo-bar" role="status">
           {scheduled ? `Scheduled for ${new Date(pending.sendAt).toLocaleString()}` : `Sending in ${secs}s`}
           {' · '}
           <button onClick={undo}>{scheduled ? 'Cancel' : 'Undo'}</button>
         </div>
       )}
       {toast && (
-        <div className="toast" onClick={() => setToast('')}>
+        <div className="toast" role="alert" onClick={() => setToast('')}>
           {toast}
         </div>
       )}
