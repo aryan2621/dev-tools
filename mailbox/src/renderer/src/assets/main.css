@@ -125,6 +125,21 @@ button:hover:not(:disabled) {
   background: var(--bg-hover);
 }
 
+select {
+  appearance: none;
+  padding-right: 26px;
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--fg-dim) 50%),
+    linear-gradient(135deg, var(--fg-dim) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 50%, calc(100% - 10px) 50%;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+}
+
+select:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+}
+
 button:disabled {
   opacity: 0.5;
   cursor: default;
@@ -461,6 +476,10 @@ nav {
 .toolbar button,
 .toolbar select {
   padding: 4px 10px;
+}
+
+.toolbar select {
+  padding-right: 26px;
 }
 
 .chip-row {
